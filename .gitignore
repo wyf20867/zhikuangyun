@@ -23,6 +23,7 @@ uvicorn_err.log
 node_modules/
 dist/
 .vite/
+*.timestamp-*.mjs
 
 # 编辑器 / 系统
 .DS_Store
