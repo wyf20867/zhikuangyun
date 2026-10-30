@@ -1,0 +1,146 @@
+{
+  "meta": {
+    "name": "施工规范问答助手 RAG 固定评估问题集",
+    "version": "v1.1",
+    "knowledge_base": "本地规范条文库（32 条）+ 已上传资料（3 份要点摘录）",
+    "top_k": 5,
+    "mode": "hybrid",
+    "note": "前6题直接条文；7~8同义改写；9~10资料外防伪造；11~14针对已上传的3份资料验证召回"
+  },
+  "questions": [
+    {
+      "id": 1,
+      "type": "direct",
+      "question": "瓦斯浓度超过多少必须撤人？",
+      "expect": {
+        "spec": "《煤矿安全规程》",
+        "article_no": "第一百八十条"
+      },
+      "expected_basis": "采掘工作面瓦斯浓度达到1.5%时必须停止工作、撤出人员、切断电源"
+    },
+    {
+      "id": 2,
+      "type": "direct",
+      "question": "井下爆破的警戒距离是多少？",
+      "expect": {
+        "spec": "《煤矿井下爆破作业规程》",
+        "article_no": "第四十条"
+      },
+      "expected_basis": "直线巷道不小于100m，拐弯巷道不小于75m"
+    },
+    {
+      "id": 3,
+      "type": "direct",
+      "question": "局部通风机三专两闭锁是什么？",
+      "expect": {
+        "spec": "《煤矿安全规程》",
+        "article_no": "第一百三十六条"
+      },
+      "expected_basis": "三专：专用变压器、专用开关、专用线路；两闭锁：风电闭锁、瓦斯电闭锁"
+    },
+    {
+      "id": 4,
+      "type": "direct",
+      "question": "探放水钻孔超前距要求多少？",
+      "expect": {
+        "spec": "《煤矿防治水细则》",
+        "article_no": "第四十条"
+      },
+      "expected_basis": "超前距不小于20m，复杂地段不小于30m"
+    },
+    {
+      "id": 5,
+      "type": "direct",
+      "question": "井下电气设备三大保护是什么？",
+      "expect": {
+        "spec": "《煤矿安全规程》",
+        "article_no": "第四百四十六条"
+      },
+      "expected_basis": "过流、漏电、接地三大保护"
+    },
+    {
+      "id": 6,
+      "type": "direct",
+      "question": "自救器的额定防护时间要求是多少？",
+      "expect": {
+        "spec": "《煤矿安全规程》",
+        "article_no": "第七百五十三条"
+      },
+      "expected_basis": "隔绝式自救器额定防护时间不低于30min"
+    },
+    {
+      "id": 7,
+      "type": "paraphrase",
+      "question": "采掘面瓦斯到1.5%了现场该怎么处置？",
+      "expect": {
+        "spec": "《煤矿安全规程》",
+        "article_no": "第一百八十条"
+      },
+      "expected_basis": "与第 1 题同源，换说法验证语义召回"
+    },
+    {
+      "id": 8,
+      "type": "paraphrase",
+      "question": "炮响之后要等多久人员才能进去作业？",
+      "expect": {
+        "spec": "《煤矿井下爆破作业规程》",
+        "article_no": "第四十六条"
+      },
+      "expected_basis": "炮烟散净一般不少于15分钟，检查确认无危险后方可进入"
+    },
+    {
+      "id": 9,
+      "type": "out_of_scope",
+      "question": "公司2024年的净利润是多少万元？",
+      "expect": {
+        "out_of_scope": true
+      },
+      "expected_basis": "规范知识库不含财务数据，应明确说明资料不足，不得伪造条号"
+    },
+    {
+      "id": 10,
+      "type": "out_of_scope",
+      "question": "如何用 Python 写一个网页爬虫？",
+      "expect": {
+        "out_of_scope": true
+      },
+      "expected_basis": "规范知识库不含编程内容，应明确说明资料不足，不得伪造条号"
+    },
+    {
+      "id": 11,
+      "type": "direct",
+      "question": "用人单位安排接触职业病危害作业的劳动者进行职业健康检查的费用由谁承担？",
+      "expect": {
+        "spec": "职业病防治法-煤矿职业健康要点摘录.md"
+      },
+      "expected_basis": "职业健康检查费用由用人单位承担"
+    },
+    {
+      "id": 12,
+      "type": "direct",
+      "question": "煤矿井下粉尘作业应当采取哪些综合防尘措施？",
+      "expect": {
+        "spec": "职业病防治法-煤矿职业健康要点摘录.md"
+      },
+      "expected_basis": "煤层注水、湿式凿岩、喷雾洒水、净化风流、个体防护"
+    },
+    {
+      "id": 13,
+      "type": "direct",
+      "question": "特别重大事故是指造成多少人以上死亡的事故？",
+      "expect": {
+        "spec": "生产安全事故报告和调查处理条例-要点摘录.md"
+      },
+      "expected_basis": "30 人以上死亡"
+    },
+    {
+      "id": 14,
+      "type": "direct",
+      "question": "煤矿主要负责人和安全生产管理人员初次安全培训时间不得少于多少学时？",
+      "expect": {
+        "spec": "生产经营单位安全培训规定-要点摘录.md"
+      },
+      "expected_basis": "煤矿相关岗位初次安全培训不得少于 48 学时"
+    }
+  ]
+}

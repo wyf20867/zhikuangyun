@@ -1,0 +1,26 @@
+services:
+  backend:
+    build: ./backend
+    container_name: zhikuangyun-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=sqlite:////app/data/zhikuangyun.db
+      - JWT_SECRET=请在生产环境替换为强随机字符串
+      - JWT_ALGORITHM=HS256
+      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
+    volumes:
+      - backend-data:/app/data
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: zhikuangyun-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  backend-data:

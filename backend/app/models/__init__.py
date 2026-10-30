@@ -1,0 +1,21 @@
+"""ORM 模型汇总导入，确保建表时所有模型均已注册"""
+from app.models.user import User
+from app.models.mine import Mine
+from app.models.safety import SafetyMetric
+from app.models.personnel import PersonnelTrack
+from app.models.operation import OperationTask
+from app.models.production import ProductionPlan
+from app.models.device import Device
+from app.models.alert import Alert
+from app.models.spec import SpecArticle, QaLog
+from app.models.spec_vec import SpecArticleVec
+from app.models.spec_doc import SpecDocument, SpecChunk, SpecChunkVec
+from app.models.eval_log import EvalRun, EvalReview, EvalCase
+
+__all__ = [
+    "User", "Mine", "SafetyMetric", "PersonnelTrack",
+    "OperationTask", "ProductionPlan", "Device", "Alert",
+    "SpecArticle", "QaLog", "SpecArticleVec",
+    "SpecDocument", "SpecChunk", "SpecChunkVec",
+    "EvalRun", "EvalReview", "EvalCase",
+]

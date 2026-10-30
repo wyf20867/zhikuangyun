@@ -1,0 +1,98 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+const routes = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/Login.vue'),
+    meta: { public: true },
+  },
+  {
+    path: '/',
+    component: () => import('@/layouts/MainLayout.vue'),
+    redirect: '/dashboard',
+    children: [
+      {
+        path: 'dashboard',
+        name: 'Dashboard',
+        component: () => import('@/views/Dashboard.vue'),
+        meta: { title: '运营看板', icon: 'Odometer' },
+      },
+      {
+        path: 'safety',
+        name: 'Safety',
+        component: () => import('@/views/Safety.vue'),
+        meta: { title: '安全监测', icon: 'Warning', roles: ['admin', 'safety'] },
+      },
+      {
+        path: 'personnel',
+        name: 'Personnel',
+        component: () => import('@/views/Personnel.vue'),
+        meta: { title: '人员定位', icon: 'Location', roles: ['admin', 'safety'] },
+      },
+      {
+        path: 'operations',
+        name: 'Operations',
+        component: () => import('@/views/Operations.vue'),
+        meta: { title: '无人化作业', icon: 'Setting', roles: ['admin', 'dispatcher'] },
+      },
+      {
+        path: 'production',
+        name: 'Production',
+        component: () => import('@/views/Production.vue'),
+        meta: { title: '生产调度', icon: 'DataLine', roles: ['admin', 'dispatcher'] },
+      },
+      {
+        path: 'devices',
+        name: 'Devices',
+        component: () => import('@/views/Devices.vue'),
+        meta: { title: '设备运维', icon: 'Cpu', roles: ['admin', 'maintainer'] },
+      },
+      {
+        path: 'agent',
+        name: 'Agent',
+        component: () => import('@/views/Agent.vue'),
+        meta: { title: '施工规范问答助手', icon: 'ChatDotRound' },
+      },
+      {
+        path: 'agent-search',
+        name: 'AgentSearch',
+        component: () => import('@/views/AgentSearch.vue'),
+        meta: { title: '检索测试', icon: 'Search', roles: ['admin'] },
+      },
+      {
+        path: 'system',
+        name: 'System',
+        component: () => import('@/views/System.vue'),
+        meta: { title: '系统管理', icon: 'Tools', roles: ['admin'] },
+      },
+    ],
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/dashboard' },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+})
+
+// 路由守卫：鉴权 + 角色控制
+router.beforeEach((to, from, next) => {
+  const auth = useAuthStore()
+  if (to.meta.public) {
+    next()
+    return
+  }
+  if (!auth.isLoggedIn) {
+    next('/login')
+    return
+  }
+  if (to.meta.roles && !to.meta.roles.includes(auth.role)) {
+    next('/dashboard')
+    return
+  }
+  next()
+})
+
+export default router

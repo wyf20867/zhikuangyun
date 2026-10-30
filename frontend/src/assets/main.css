@@ -1,0 +1,173 @@
+/* 智矿云全局样式 */
+:root {
+  --zk-primary: #1677ff;
+  --zk-bg: #f0f2f5;
+  --zk-card-radius: 8px;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #app {
+  height: 100%;
+  font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', '微软雅黑', Arial, sans-serif;
+  font-size: 14px;
+  color: #303133;
+  background: var(--zk-bg);
+}
+
+/* 主色覆盖 Element Plus */
+.el-button--primary {
+  --el-button-bg-color: #1677ff;
+  --el-button-border-color: #1677ff;
+  --el-button-hover-bg-color: #4096ff;
+  --el-button-hover-border-color: #4096ff;
+}
+
+/* 卡片统一圆角 */
+.el-card {
+  border-radius: var(--zk-card-radius);
+}
+
+/* 页面容器 */
+.page-container {
+  padding: 16px;
+}
+
+.page-title {
+  font-size: 18px;
+  font-weight: 600;
+  margin-bottom: 16px;
+  color: #303133;
+}
+
+/* 查询筛选栏 */
+.filter-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+/* 空态/加载 */
+.el-table .el-table__empty-block {
+  min-height: 120px;
+}
+
+/* 大屏看板专用 */
+.dashboard-screen {
+  min-height: calc(100vh - 60px);
+  background: linear-gradient(135deg, #0d1b2a 0%, #1b263b 100%);
+  color: #e0e6ed;
+}
+
+/* ============ 全局美化（浅色业务页面统一质感） ============ */
+/* 页面背景：柔和渐变，减少灰白呆板 */
+body {
+  background: linear-gradient(160deg, #f6f8fb 0%, #eef2f8 100%) fixed;
+}
+
+/* 页头标题：左侧渐变强调条 */
+.page-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 700;
+  color: #1d2129;
+  letter-spacing: .5px;
+}
+.page-title::before {
+  content: '';
+  width: 4px;
+  height: 18px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #1677ff, #36cfc9);
+  box-shadow: 0 1px 4px rgba(22, 119, 255, .35);
+}
+
+/* 卡片：圆角 + 细边框 + 柔和阴影 */
+.el-card {
+  border-radius: 12px;
+  border: 1px solid #eef0f3;
+  box-shadow: 0 2px 10px rgba(29, 33, 41, .05) !important;
+  transition: box-shadow .25s, transform .25s;
+}
+.el-card:hover {
+  box-shadow: 0 6px 18px rgba(29, 33, 41, .09) !important;
+}
+.el-card__header {
+  font-weight: 600;
+  color: #1d2129;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+/* 筛选栏卡片化 */
+.filter-bar {
+  background: #fff;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid #eef0f3;
+  box-shadow: 0 1px 6px rgba(29, 33, 41, .04);
+}
+
+/* 表格：表头浅蓝底 + 圆角裁剪 + 行悬浮 */
+.el-table {
+  --el-table-header-bg-color: #f5f9ff;
+  --el-table-row-hover-bg-color: #f0f7ff;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.el-table th.el-table__cell {
+  color: #1d2129;
+  font-weight: 600;
+}
+.el-table .el-table__cell {
+  border-color: #f0f2f5;
+}
+
+/* 控件圆角 */
+.el-button {
+  border-radius: 8px;
+}
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner {
+  border-radius: 8px;
+}
+.el-pagination {
+  --el-pagination-border-radius: 6px;
+}
+.el-tag {
+  border-radius: 6px;
+}
+.el-dialog {
+  border-radius: 14px;
+}
+.el-dialog__title {
+  font-weight: 600;
+}
+.el-tabs__item {
+  font-size: 15px;
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d3dce6;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b8c4d0;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

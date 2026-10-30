@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# 密钥 / 环境
+.env
+.env.*
+!.env.example
+
+# 日志
+logs/
+*.log
+uvicorn_out.log
+uvicorn_err.log
+
+# 模型缓存（体积大，运行时下载）
+.model_cache/
+
+# 前端
+node_modules/
+dist/
+.vite/
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/
+*.swp
