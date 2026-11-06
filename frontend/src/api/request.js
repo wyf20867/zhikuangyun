@@ -30,11 +30,21 @@ service.interceptors.request.use(
 
 // 响应拦截：统一处理 code / 401 / 错误提示
 let isRedirecting = false
+// 页面挂载时会并发发多个请求；后端不可用时不要刷出一排一模一样的红色提示
+let lastErrorMsg = ''
+let lastErrorAt = 0
+function showErrorOnce(msg) {
+  const now = Date.now()
+  if (msg === lastErrorMsg && now - lastErrorAt < 3000) return
+  lastErrorMsg = msg
+  lastErrorAt = now
+  ElMessage.error(msg)
+}
 service.interceptors.response.use(
   (response) => {
     const res = response.data
     if (res.code !== undefined && res.code !== 0) {
-      ElMessage.error(res.message || '请求失败')
+      showErrorOnce(res.message || '请求失败')
       return Promise.reject(new Error(res.message || 'Error'))
     }
     return res
@@ -51,8 +61,15 @@ service.interceptors.response.use(
         setTimeout(() => { isRedirecting = false }, 1000)
       }
     } else {
-      const msg = error.response?.data?.detail || error.response?.data?.message || error.message
-      ElMessage.error(msg || '网络异常')
+      let msg
+      if (status === 502 || status === 503 || status === 504) {
+        msg = '后端服务暂不可用，请稍后重试（Docker 部署请确认容器已启动）'
+      } else if (!error.response) {
+        msg = '网络连接失败，请检查服务是否已启动'
+      } else {
+        msg = error.response?.data?.detail || error.response?.data?.message || error.message
+      }
+      showErrorOnce(msg || '网络异常')
     }
     return Promise.reject(error)
   },

@@ -3,7 +3,7 @@
     <!-- 顶部标题栏 -->
     <div class="screen-header">
       <div class="header-left">
-        <el-icon size="28" color="#1677ff"><Mine /></el-icon>
+        <el-icon size="28" color="#2f6b9d"><Mine /></el-icon>
         <span class="header-title">智矿云 · 智慧矿山运营大屏</span>
       </div>
       <div class="header-right">
@@ -142,7 +142,7 @@ const metrics = computed(() => [
     label: '矿山名称',
     value: overview.value.mine_name || '--',
     icon: 'Mine',
-    bg: 'linear-gradient(135deg,#0d1b2a,#1b4f8a)',
+    bg: 'linear-gradient(135deg,#2f6f52,#2f6b9d)',
     img: true,
   },
   {
@@ -150,14 +150,14 @@ const metrics = computed(() => [
     value: overview.value.safe_days ?? '--',
     unit: ' 天',
     icon: 'Calendar',
-    bg: 'linear-gradient(135deg,#1b4f8a,#1677ff)',
+    bg: 'linear-gradient(135deg,#285c88,#6191b8)',
   },
   {
     label: '井下人数',
     value: overview.value.underground_count ?? '--',
     unit: ' 人',
     icon: 'User',
-    bg: 'linear-gradient(135deg,#1677ff,#36cfc9)',
+    bg: 'linear-gradient(135deg,#6191b8,#a3d4bc)',
   },
   {
     label: '本月产量',
@@ -165,7 +165,7 @@ const metrics = computed(() => [
     unit: ' 吨',
     sub: `计划 ${fmtNum(overview.value.plan_output)} 吨`,
     icon: 'DataLine',
-    bg: 'linear-gradient(135deg,#722ed1,#1677ff)',
+    bg: 'linear-gradient(135deg,#2f6b9d,#6191b8)',
   },
   {
     label: '未处理报警',
@@ -181,20 +181,20 @@ const trendOption = computed(() => {
   const trend = overview.value.trend || { dates: [], plan: [], actual: [] }
   return {
     tooltip: { trigger: 'axis' },
-    legend: { data: ['计划产量', '实际产量'], textStyle: { color: '#cfd8dc' } },
+    legend: { data: ['计划产量', '实际产量'], textStyle: { color: '#4b5563' } },
     grid: { left: 50, right: 24, top: 40, bottom: 30 },
     xAxis: {
       type: 'category',
       data: trend.dates || [],
-      axisLine: { lineStyle: { color: '#546e7a' } },
-      axisLabel: { color: '#cfd8dc' },
+      axisLine: { lineStyle: { color: '#d3d7de' } },
+      axisLabel: { color: '#6b7280' },
     },
     yAxis: {
       type: 'value',
       name: '吨',
-      axisLine: { lineStyle: { color: '#546e7a' } },
-      axisLabel: { color: '#cfd8dc' },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } },
+      axisLine: { lineStyle: { color: '#d3d7de' } },
+      axisLabel: { color: '#6b7280' },
+      splitLine: { lineStyle: { color: 'rgba(31,36,48,.06)' } },
     },
     series: [
       {
@@ -202,16 +202,16 @@ const trendOption = computed(() => {
         type: 'line',
         smooth: true,
         data: trend.plan || [],
-        itemStyle: { color: '#36cfc9' },
-        areaStyle: { color: 'rgba(54,207,201,.15)' },
+        itemStyle: { color: '#9aa1ad' },
+        areaStyle: { color: 'rgba(154,161,173,.15)' },
       },
       {
         name: '实际产量',
         type: 'line',
         smooth: true,
         data: trend.actual || [],
-        itemStyle: { color: '#1677ff' },
-        areaStyle: { color: 'rgba(22,119,255,.2)' },
+        itemStyle: { color: '#2f6b9d' },
+        areaStyle: { color: 'rgba(107,114,128,.2)' },
       },
     ],
   }
@@ -222,19 +222,19 @@ const alertOption = computed(() => {
   const stats = overview.value.alert_stats || { info: 0, warning: 0, danger: 0 }
   return {
     tooltip: { trigger: 'axis' },
-    legend: { textStyle: { color: '#cfd8dc' }, selectedMode: false },
+    legend: { textStyle: { color: '#4b5563' }, selectedMode: false },
     grid: { left: 50, right: 24, top: 40, bottom: 30 },
     xAxis: {
       type: 'category',
       data: ['提示', '一般', '严重'],
-      axisLine: { lineStyle: { color: '#546e7a' } },
-      axisLabel: { color: '#cfd8dc' },
+      axisLine: { lineStyle: { color: '#d3d7de' } },
+      axisLabel: { color: '#6b7280' },
     },
     yAxis: {
       type: 'value',
-      axisLine: { lineStyle: { color: '#546e7a' } },
-      axisLabel: { color: '#cfd8dc' },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } },
+      axisLine: { lineStyle: { color: '#d3d7de' } },
+      axisLabel: { color: '#6b7280' },
+      splitLine: { lineStyle: { color: 'rgba(31,36,48,.06)' } },
     },
     series: [
       {
@@ -251,9 +251,9 @@ const alertOption = computed(() => {
   }
 })
 
-const headerStyle = { background: '#1b263b', color: '#cfd8dc', border: 'none' }
+const headerStyle = { background: '#fafafa', color: '#1f2430', border: 'none' }
 function rowClass() {
-  return 'dark-row'
+  return ''
 }
 
 function levelText(lv) {
@@ -301,20 +301,21 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .dashboard-screen {
-  padding: 16px;
-  min-height: calc(100vh - 60px);
+  padding: 4px;
+  min-height: 100%;
 }
 
-/* 顶部标题 */
+/* 顶部标题：白色卡片 */
 .screen-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 20px;
-  background: linear-gradient(135deg, #0d1b2a 0%, #1b263b 100%);
-  border-radius: 8px;
+  padding: 14px 20px;
+  background: #fff;
+  border: 1px solid var(--zk-border, #ebedf0);
+  border-radius: 12px;
   margin-bottom: 16px;
-  color: #e0e6ed;
+  color: #1f2430;
 }
 .header-left {
   display: flex;
@@ -322,16 +323,20 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 .header-title {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
+  background: linear-gradient(135deg, #1f4a6e, #2f6b9d);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 .header-right {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  color: #b0bec5;
+  font-size: 13px;
+  color: #6b7280;
 }
 
 /* 指标卡 */
@@ -339,7 +344,7 @@ onBeforeUnmount(() => {
   display: grid;
   /* minmax(0,1fr)：禁止子项被长内容撑破等宽列，避免卡片凸出 */
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
   margin-bottom: 16px;
 }
 .metric-card {
@@ -347,9 +352,9 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 14px;
   padding: 18px 20px;
-  border-radius: 10px;
+  border-radius: 12px;
   color: #fff;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 8px rgba(31, 36, 48, 0.08);
   min-width: 0;
   overflow: hidden;
 }
@@ -373,9 +378,9 @@ onBeforeUnmount(() => {
   inset: 0;
   background: linear-gradient(
     90deg,
-    rgba(13, 27, 42, .92) 0%,
-    rgba(13, 27, 42, .60) 55%,
-    rgba(13, 27, 42, .28) 100%
+    rgba(75, 85, 99, .88) 0%,
+    rgba(75, 85, 99, .55) 55%,
+    rgba(75, 85, 99, .22) 100%
   );
 }
 .metric-mine .metric-body {
@@ -386,10 +391,11 @@ onBeforeUnmount(() => {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.18);
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: none;
 }
 .metric-label {
   font-size: 13px;
@@ -422,7 +428,7 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-/* 图表区 */
+/* 图表区：白色卡片 */
 .chart-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -430,49 +436,27 @@ onBeforeUnmount(() => {
   margin-bottom: 16px;
 }
 .chart-card {
-  background: linear-gradient(135deg, #0d1b2a 0%, #1b263b 100%);
-  border-radius: 8px;
+  background: #fff;
+  border: 1px solid var(--zk-border, #ebedf0);
+  border-radius: 12px;
   padding: 16px;
 }
 .chart-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #e0e6ed;
+  color: #1f2430;
   font-size: 15px;
   font-weight: 600;
   margin-bottom: 8px;
 }
+.chart-title .el-icon { color: #2f6b9d; }
 .chart {
   height: 320px;
   width: 100%;
 }
 .recent-alert .chart {
   height: auto;
-}
-
-/* 表格暗色样式 */
-.dashboard-screen :deep(.dark-row) {
-  background: transparent !important;
-  color: #cfd8dc;
-}
-.dashboard-screen :deep(.dark-row:hover > td) {
-  background: rgba(22, 119, 255, 0.15) !important;
-}
-.dashboard-screen :deep(.el-table) {
-  background: transparent;
-  color: #cfd8dc;
-}
-.dashboard-screen :deep(.el-table th.el-table__cell),
-.dashboard-screen :deep(.el-table td.el-table__cell) {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  background: transparent;
-}
-.dashboard-screen :deep(.el-table--enable-row-hover .el-table__body tr:hover > td.el-table__cell) {
-  background: rgba(22, 119, 255, 0.12) !important;
-}
-.dashboard-screen :deep(.el-table__inner-wrapper::before) {
-  background-color: rgba(255, 255, 255, 0.1);
 }
 
 /* 响应式：大屏自适应 */

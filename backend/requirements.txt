@@ -12,3 +12,4 @@ openai
 fastembed
 pymupdf
 python-docx
+langsmith>=0.1.0

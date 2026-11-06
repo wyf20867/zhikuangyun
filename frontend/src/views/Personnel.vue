@@ -93,10 +93,10 @@
             <!-- 采区A（西翼工作面）：煤体斜纹 + 顺槽 + 液压支架 -->
             <rect x="40" y="115" width="120" height="140" rx="6" fill="url(#coal)" stroke="#7f9ec2" stroke-opacity=".5" stroke-width="1.2" stroke-dasharray="5 3" />
             <g opacity=".55">
-              <rect x="58" y="140" width="84" height="8" rx="4" fill="#3c5570" />
-              <rect x="58" y="168" width="84" height="8" rx="4" fill="#3c5570" />
-              <rect x="58" y="196" width="84" height="8" rx="4" fill="#3c5570" />
-              <rect x="58" y="224" width="84" height="8" rx="4" fill="#3c5570" />
+              <rect x="58" y="140" width="84" height="8" rx="4" fill="#3f4652" />
+              <rect x="58" y="168" width="84" height="8" rx="4" fill="#3f4652" />
+              <rect x="58" y="196" width="84" height="8" rx="4" fill="#3f4652" />
+              <rect x="58" y="224" width="84" height="8" rx="4" fill="#3f4652" />
               <!-- 液压支架（沿工作面排列） -->
               <g fill="#243549">
                 <rect x="58" y="152" width="7" height="10" rx="1.5" />
@@ -116,15 +116,15 @@
                 <rect x="114" y="208" width="7" height="10" rx="1.5" />
               </g>
             </g>
-            <text x="100" y="132" text-anchor="middle" fill="#2b3f57" font-size="12" font-weight="700">采 区 A（西翼）</text>
+            <text x="100" y="132" text-anchor="middle" fill="#333a44" font-size="12" font-weight="700">采 区 A（西翼）</text>
 
             <!-- 采区B（东翼工作面）：煤体斜纹 + 顺槽 + 液压支架 -->
             <rect x="240" y="115" width="120" height="140" rx="6" fill="url(#coal)" stroke="#7f9ec2" stroke-opacity=".5" stroke-width="1.2" stroke-dasharray="5 3" />
             <g opacity=".55">
-              <rect x="258" y="140" width="84" height="8" rx="4" fill="#3c5570" />
-              <rect x="258" y="168" width="84" height="8" rx="4" fill="#3c5570" />
-              <rect x="258" y="196" width="84" height="8" rx="4" fill="#3c5570" />
-              <rect x="258" y="224" width="84" height="8" rx="4" fill="#3c5570" />
+              <rect x="258" y="140" width="84" height="8" rx="4" fill="#3f4652" />
+              <rect x="258" y="168" width="84" height="8" rx="4" fill="#3f4652" />
+              <rect x="258" y="196" width="84" height="8" rx="4" fill="#3f4652" />
+              <rect x="258" y="224" width="84" height="8" rx="4" fill="#3f4652" />
               <g fill="#243549">
                 <rect x="258" y="152" width="7" height="10" rx="1.5" />
                 <rect x="272" y="152" width="7" height="10" rx="1.5" />
@@ -143,18 +143,18 @@
                 <rect x="314" y="208" width="7" height="10" rx="1.5" />
               </g>
             </g>
-            <text x="300" y="132" text-anchor="middle" fill="#2b3f57" font-size="12" font-weight="700">采 区 B（东翼）</text>
+            <text x="300" y="132" text-anchor="middle" fill="#333a44" font-size="12" font-weight="700">采 区 B（东翼）</text>
 
             <!-- 联络巷（主溜井 → 两翼采区） -->
-            <rect x="158" y="82" width="24" height="14" rx="3" fill="#31465e" stroke="#8fb3d6" stroke-opacity=".3" stroke-width=".8" />
-            <rect x="218" y="82" width="24" height="14" rx="3" fill="#31465e" stroke="#8fb3d6" stroke-opacity=".3" stroke-width=".8" />
+            <rect x="158" y="82" width="24" height="14" rx="3" fill="#31465e" stroke="#a9aeb6" stroke-opacity=".3" stroke-width=".8" />
+            <rect x="218" y="82" width="24" height="14" rx="3" fill="#31465e" stroke="#a9aeb6" stroke-opacity=".3" stroke-width=".8" />
 
             <!-- 主溜井（中央提升枢纽）：井底 + 井架 + 提升机房 -->
-            <rect x="180" y="70" width="40" height="45" rx="5" fill="url(#gShaft)" stroke="#8fb3d6" stroke-opacity=".4" stroke-width="1" />
-            <circle cx="200" cy="90" r="10.5" fill="none" stroke="#dbe8f7" stroke-width="1.6" />
+            <rect x="180" y="70" width="40" height="45" rx="5" fill="url(#gShaft)" stroke="#a9aeb6" stroke-opacity=".4" stroke-width="1" />
+            <circle cx="200" cy="90" r="10.5" fill="none" stroke="#e8eaed" stroke-width="1.6" />
             <circle cx="200" cy="90" r="4.5" fill="none" stroke="#9db8d4" stroke-width="1" />
-            <line x1="200" y1="79" x2="200" y2="101" stroke="#dbe8f7" stroke-width="1.2" />
-            <line x1="189" y1="90" x2="211" y2="90" stroke="#dbe8f7" stroke-width="1.2" />
+            <line x1="200" y1="79" x2="200" y2="101" stroke="#e8eaed" stroke-width="1.2" />
+            <line x1="189" y1="90" x2="211" y2="90" stroke="#e8eaed" stroke-width="1.2" />
             <!-- 井架（四腿塔架） -->
             <g stroke="#6f8ba8" stroke-width="1.1" fill="none">
               <path d="M190 76 L200 66 L210 76" />
@@ -164,7 +164,7 @@
             <text x="200" y="111" text-anchor="middle" fill="#e6eef8" font-size="9">主溜井</text>
 
             <!-- 主巷道（运输大巷）：渐变 + 双轨 + 枕木 + 硐室 + 巷道灯 -->
-            <rect x="20" y="20" width="360" height="50" rx="7" fill="url(#gMain)" stroke="#8fb3d6" stroke-opacity=".4" stroke-width="1" />
+            <rect x="20" y="20" width="360" height="50" rx="7" fill="url(#gMain)" stroke="#a9aeb6" stroke-opacity=".4" stroke-width="1" />
             <!-- 双轨 + 枕木 -->
             <g stroke="#b9cee8" stroke-width="1.3" opacity=".85">
               <line x1="30" y1="38" x2="370" y2="38" />
@@ -200,16 +200,16 @@
 
             <!-- 指北针 -->
             <g transform="translate(378, 16)">
-              <polygon points="0,-8 4,4 0,1.5 -4,4" fill="#2b3f57" />
-              <text x="0" y="13" text-anchor="middle" font-size="9" fill="#2b3f57" font-weight="700">N</text>
+              <polygon points="0,-8 4,4 0,1.5 -4,4" fill="#333a44" />
+              <text x="0" y="13" text-anchor="middle" font-size="9" fill="#333a44" font-weight="700">N</text>
             </g>
             <!-- 比例尺 0-50-100m -->
             <g transform="translate(20, 292)">
-              <line x1="0" y1="0" x2="100" y2="0" stroke="#33475e" stroke-width="1.2" />
-              <line x1="0" y1="-3" x2="0" y2="3" stroke="#33475e" stroke-width="1.2" />
-              <line x1="50" y1="-2" x2="50" y2="2" stroke="#33475e" stroke-width="1" />
-              <line x1="100" y1="-3" x2="100" y2="3" stroke="#33475e" stroke-width="1.2" />
-              <rect x="0" y="0" width="50" height="3" fill="#33475e" opacity=".55" />
+              <line x1="0" y1="0" x2="100" y2="0" stroke="#3a4048" stroke-width="1.2" />
+              <line x1="0" y1="-3" x2="0" y2="3" stroke="#3a4048" stroke-width="1.2" />
+              <line x1="50" y1="-2" x2="50" y2="2" stroke="#3a4048" stroke-width="1" />
+              <line x1="100" y1="-3" x2="100" y2="3" stroke="#3a4048" stroke-width="1.2" />
+              <rect x="0" y="0" width="50" height="3" fill="#3a4048" opacity=".55" />
               <text x="0" y="8" font-size="6.5" fill="#4e5969">0</text>
               <text x="96" y="8" font-size="6.5" fill="#4e5969">100 m</text>
             </g>
@@ -221,7 +221,7 @@
         <div class="map-legend">
           <span><i class="dot" style="background:#2f6fdb"></i>主巷道</span>
           <span><i class="dot" style="background:#7a5af8"></i>主溜井</span>
-          <span><i class="dot" style="background:#1677ff"></i>采区A</span>
+          <span><i class="dot" style="background:#6b7280"></i>采区A</span>
           <span><i class="dot" style="background:#13c2c2"></i>采区B</span>
           <span><i class="dot" style="background:#fa8c16"></i>回风巷</span>
           <span class="legend-note">坐标单位：米（X 0-400 · Y 0-300 · Z -460~-380）</span>
@@ -439,7 +439,7 @@ const stats = computed(() => {
     return Date.now() - t < 30 * 60 * 1000
   }).length
   return [
-    { label: '井下总人数', value: total, icon: 'User', color: '#1677ff' },
+    { label: '井下总人数', value: total, icon: 'User', color: '#6b7280' },
     { label: '活跃区域', value: zoneCount, icon: 'Location', color: '#67c23a' },
     { label: '近 30 分钟活动', value: recent, icon: 'Timer', color: '#e6a23c' },
   ]
@@ -459,7 +459,7 @@ const filteredList = computed(() => {
 const ZONE_COLORS = {
   主巷道: '#2f6fdb',
   主溜井: '#7a5af8',
-  采区A: '#1677ff',
+  采区A: '#6b7280',
   采区B: '#13c2c2',
   回风巷: '#fa8c16',
 }
@@ -470,7 +470,7 @@ const scatterOption = computed(() => {
     name: p.worker || p.worker_id,
     zone: p.zone_code,
     z: p.z,
-    itemStyle: { color: ZONE_COLORS[p.zone_code] || '#1677ff' },
+    itemStyle: { color: ZONE_COLORS[p.zone_code] || '#6b7280' },
   }))
   return {
     tooltip: {

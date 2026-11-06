@@ -212,7 +212,7 @@ def hybrid_answer(
 
     # 评估跑分（user_id 为 None）不落问答日志，避免污染用户问答历史
     if user_id is not None:
-        log = QaLog(user_id=user_id, question=question[:500], answer=answer, matched=len(scored))
+        log = QaLog(user_id=user_id, question=question[:500], answer=answer, matched=len(scored), source="offline")
         db.add(log)
         db.commit()
 

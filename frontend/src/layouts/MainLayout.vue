@@ -1,148 +1,379 @@
 <template>
-  <el-container class="layout-container">
-    <el-aside :width="isCollapse ? '64px' : '220px'" class="layout-aside">
-      <div class="logo">
-        <el-icon size="24" color="#1677ff"><Mine /></el-icon>
-        <span v-show="!isCollapse" class="logo-text">智矿云</span>
+  <div class="app-shell">
+    <!-- 左侧：浅色分组导航栏 -->
+    <aside class="app-sidebar">
+      <div class="brand" @click="router.push('/dashboard')">
+        <span class="brand-logo"><el-icon :size="20"><Coin /></el-icon></span>
+        <span class="brand-name">智矿云</span>
       </div>
-      <el-menu
-        :default-active="route.path"
-        :collapse="isCollapse"
-        router
-        background-color="#001529"
-        text-color="#a6adb4"
-        active-text-color="#ffffff"
-        class="side-menu"
-      >
-        <template v-for="item in menuList" :key="item.path">
-          <el-menu-item :index="item.path">
-            <el-icon><component :is="item.icon" /></el-icon>
-            <template #title>{{ item.title }}</template>
-          </el-menu-item>
+
+      <nav class="side-nav">
+        <template v-for="group in visibleMenus" :key="group.title">
+          <!-- 可折叠分组（智能体平台 / 知识库管理）：框式标题 + 点击收缩 -->
+          <div
+            v-if="!group.standalone && group.collapsible"
+            class="nav-group-title"
+            @click="toggleGroup(group.title)"
+          >
+            <span>{{ group.title }}</span>
+            <el-icon class="group-arrow" :class="{ open: groupOpen[group.title] }"><ArrowDown /></el-icon>
+          </div>
+          <!-- 普通分组：常显小标题；standalone 组不渲染标题，菜单项本身即一级入口 -->
+          <div v-else-if="!group.standalone" class="nav-group-plain">{{ group.title }}</div>
+          <template v-if="!group.collapsible || groupOpen[group.title]">
+            <div
+              v-for="item in group.items"
+              :key="item.path"
+              class="nav-item"
+              :class="{ active: route.path === item.path, 'nav-item-standalone': group.standalone }"
+              @click="go(item)"
+            >
+              <el-icon class="nav-ico"><component :is="item.icon" /></el-icon>
+              <span class="nav-label">{{ item.title }}</span>
+              <span v-if="item.badge" class="nav-badge">{{ item.badge }}</span>
+            </div>
+          </template>
         </template>
-      </el-menu>
-    </el-aside>
+      </nav>
 
-    <el-container>
-      <el-header class="layout-header">
-        <div class="header-left">
-          <el-icon class="collapse-btn" size="20" @click="isCollapse = !isCollapse">
-            <Fold v-if="!isCollapse" />
-            <Expand v-else />
-          </el-icon>
-          <el-breadcrumb separator="/">
-            <el-breadcrumb-item :to="{ path: '/dashboard' }">首页</el-breadcrumb-item>
-            <el-breadcrumb-item>{{ currentTitle }}</el-breadcrumb-item>
-          </el-breadcrumb>
+      <div class="side-user">
+        <div class="side-avatar">{{ (userInfo?.real_name || userInfo?.username || 'U').charAt(0) }}</div>
+        <div class="side-user-meta">
+          <div class="side-user-name">{{ userInfo?.real_name || userInfo?.username || '未登录' }}</div>
+          <div class="side-user-role">{{ roleMap[userInfo?.role] || userInfo?.role || '—' }}</div>
         </div>
-        <div class="header-right">
-          <el-dropdown @command="handleCommand">
-            <span class="user-info">
-              <el-avatar :size="30" style="background:#1677ff">
-                {{ (userInfo?.real_name || userInfo?.username || 'U').charAt(0) }}
-              </el-avatar>
-              <span class="user-name">{{ userInfo?.real_name || userInfo?.username }}</span>
-              <el-tag size="small" type="info" effect="plain">{{ roleMap[userInfo?.role] || userInfo?.role }}</el-tag>
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-      </el-header>
+        <el-icon class="side-logout" title="退出登录" @click="handleLogout"><SwitchButton /></el-icon>
+      </div>
+    </aside>
 
-      <el-main class="layout-main" :class="{ 'layout-main--full': isDashboard }">
+    <!-- 右侧：顶栏 + 内容区 -->
+    <div class="app-body">
+      <header class="app-topbar">
+        <div class="crumbs">
+          <span class="crumb-root">智矿云</span>
+          <span class="crumb-sep">/</span>
+          <span class="crumb-cur">{{ currentTitle }}</span>
+        </div>
+        <div class="top-right">
+          <span class="sys-status"><span class="sys-dot"></span>系统运行中</span>
+          <span class="top-role">{{ roleMap[userInfo?.role] || userInfo?.role || '' }}</span>
+        </div>
+      </header>
+
+      <main class="app-content">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
             <component :is="Component" />
           </transition>
         </router-view>
-      </el-main>
-    </el-container>
-  </el-container>
+      </main>
+    </div>
+  </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { agentDocList, agentArticleList } from '@/api'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-// 每个用户登录后左侧菜单默认收起（点击顶部按钮可展开）
-const isCollapse = ref(true)
 
 const roleMap = { admin: '管理员', safety: '安全员', dispatcher: '调度员', maintainer: '维护员' }
 const userInfo = computed(() => auth.userInfo)
-// 看板是深色大屏，内容区不留灰边，直接铺满
-const isDashboard = computed(() => route.path === '/dashboard')
+const currentTitle = computed(() => route.meta?.title || '')
 
-const allMenus = [
-  { path: '/dashboard', title: '运营看板', icon: 'Odometer', roles: ['admin', 'safety', 'dispatcher', 'maintainer'] },
-  { path: '/safety', title: '安全监测', icon: 'Warning', roles: ['admin', 'safety'] },
-  { path: '/personnel', title: '人员定位', icon: 'Location', roles: ['admin', 'safety'] },
-  { path: '/operations', title: '无人化作业', icon: 'Setting', roles: ['admin', 'dispatcher'] },
-  { path: '/production', title: '生产调度', icon: 'DataLine', roles: ['admin', 'dispatcher'] },
-  { path: '/devices', title: '设备运维', icon: 'Cpu', roles: ['admin', 'maintainer'] },
-  { path: '/agent', title: '施工规范问答助手', icon: 'ChatDotRound', roles: ['admin', 'safety', 'dispatcher', 'maintainer'] },
-  { path: '/agent-search', title: '检索测试', icon: 'Search', roles: ['admin'] },
-  { path: '/system', title: '系统管理', icon: 'Tools', roles: ['admin'] },
-]
+// 分组收缩状态：默认全部展开，点击分组标题切换（对当前角色可见的分组初始化）
+const groupOpen = reactive({})
+function toggleGroup(title) {
+  groupOpen[title] = !groupOpen[title]
+}
 
-const menuList = computed(() => allMenus.filter(m => auth.hasRole(m.roles)))
-const currentTitle = computed(() => {
-  const m = allMenus.find(m => m.path === route.path)
-  return m?.title || ''
+// 知识库徽标：已入库资料数 + 内置规程数（与文档列表页口径一致；加载失败静默隐藏）
+const docCount = ref(0)
+onMounted(async () => {
+  try {
+    const [docsRes, artRes] = await Promise.all([
+      agentDocList(),
+      agentArticleList({ page_size: 200 }),
+    ])
+    const groups = new Set((artRes.data?.list || []).map((a) => a.spec_name || '内置规程'))
+    docCount.value =
+      (docsRes.data?.total ?? (docsRes.data?.list || []).length) + groups.size
+  } catch (err) {
+    docCount.value = 0
+  }
 })
 
-function handleCommand(cmd) {
-  if (cmd === 'logout') {
-    auth.logout()
-    router.push('/login')
-  }
+const allMenus = [
+  {
+    title: '工作台',
+    items: [
+      { path: '/dashboard', title: '首页', icon: 'Odometer', roles: ['admin', 'safety', 'dispatcher', 'maintainer'] },
+    ],
+  },
+  // 「智能问答」是 RAG + Agent 统一链路的主入口，与「智能体平台」平级、独立成一级菜单，
+  // 不再折叠在分组里（分组只保留评估/模型服务/编排等管理功能）。
+  {
+    title: '__standalone_agent__',
+    standalone: true,
+    items: [
+      { path: '/agent', title: '智能问答', icon: 'ChatDotRound', roles: ['admin', 'safety', 'dispatcher', 'maintainer'] },
+    ],
+  },
+  {
+    title: '智能体平台',
+    collapsible: true,
+    items: [
+      { path: '/agent-eval', title: '问答评估', icon: 'DataAnalysis', roles: ['admin'] },
+      { path: '/models', title: '模型服务管理', icon: 'Cpu', roles: ['admin'] },
+      { path: '/orchestration', title: '智能体编排', icon: 'Share', roles: ['admin'] },
+    ],
+  },
+  {
+    title: '知识库管理',
+    collapsible: true,
+    badgeKey: 'docs',
+    items: [
+      { path: '/agent-docs', title: '文档列表', icon: 'Document', roles: ['admin', 'safety', 'dispatcher', 'maintainer'], badge: true },
+    ],
+  },
+  {
+    title: '安全生产',
+    items: [
+      { path: '/safety', title: '安全监测', icon: 'Warning', roles: ['admin', 'safety'] },
+      { path: '/personnel', title: '人员定位', icon: 'Aim', roles: ['admin', 'safety'] },
+      { path: '/production', title: '生产调度', icon: 'DataLine', roles: ['admin', 'dispatcher'] },
+      { path: '/operations', title: '无人化作业', icon: 'Opportunity', roles: ['admin', 'dispatcher'] },
+      { path: '/devices', title: '设备运维', icon: 'Setting', roles: ['admin', 'maintainer'] },
+    ],
+  },
+  {
+    title: '系统管理',
+    items: [
+      { path: '/system', title: '用户与矿区', icon: 'User', roles: ['admin'] },
+    ],
+  },
+]
+
+const visibleMenus = computed(() =>
+  allMenus
+    .map((g) => {
+      if (groupOpen[g.title] === undefined) groupOpen[g.title] = true
+      return {
+        ...g,
+        items: g.items
+          .filter((m) => auth.hasRole(m.roles))
+          .map((m) => (m.badge && docCount.value ? { ...m, badge: docCount.value } : m)),
+      }
+    })
+    .filter((g) => g.items.length)
+)
+
+function go(item) {
+  if (route.path !== item.path) router.push(item.path)
+}
+
+function handleLogout() {
+  auth.logout()
+  router.push('/login')
 }
 </script>
 
 <style scoped>
-.layout-container { height: 100vh; }
-.layout-aside {
-  background: #001529;
-  transition: width 0.3s;
-  overflow-x: hidden;
+.app-shell {
+  display: flex;
+  height: 100vh;
+  background: var(--zk-bg, #f2f3f5);
 }
-.logo {
-  height: 60px;
+/* ---------- 侧边栏 ---------- */
+.app-sidebar {
+  width: 224px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid var(--zk-border, #ebedf0);
+}
+.brand {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: #fff;
-  font-size: 18px;
-  font-weight: 600;
+  gap: 10px;
+  padding: 18px 20px 14px;
+  cursor: pointer;
 }
-.logo-text { white-space: nowrap; }
-.side-menu { border-right: none; }
-.side-menu .el-menu-item.is-active { background: #1677ff !important; }
-.layout-header {
-  background: #fff;
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #2f6b9d, #285c88);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.brand-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: #1f2430;
+  letter-spacing: 0.5px;
+}
+.side-nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+}
+.nav-group-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  box-shadow: 0 1px 4px rgba(0,21,41,.08);
-  z-index: 10;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #6b7280;
+  padding: 9px 12px;
+  margin: 10px 0 4px;
+  border: 1px solid var(--zk-border, #ebedf0);
+  border-radius: 8px;
+  background: #fafafa;
+  cursor: pointer;
+  user-select: none;
+  transition: background .15s, border-color .15s, color .15s;
 }
-.header-left { display: flex; align-items: center; gap: 16px; }
-.collapse-btn { cursor: pointer; }
-.header-right .user-info {
-  display: flex; align-items: center; gap: 8px; cursor: pointer;
+.nav-group-title:first-child { margin-top: 4px; }
+/* 普通分组：常显小标题（不可折叠） */
+.nav-group-plain {
+  font-size: 11px;
+  color: #9aa1ad;
+  padding: 14px 10px 6px;
+  letter-spacing: 0.5px;
 }
-.user-name { font-size: 14px; color: #303133; }
-.layout-main { background: #f0f2f5; padding: 16px; overflow-y: auto; }
-/* 看板大屏：去掉四周灰边，深色铺满内容区 */
-.layout-main--full { padding: 0; background: #0d1b2a; }
-.fade-enter-active, .fade-leave-active { transition: opacity .2s; }
+.nav-group-title:hover {
+  color: #4b5563;
+  border-color: #c9dcec;
+  background: #f7f7f9;
+}
+.group-arrow {
+  font-size: 14px;
+  color: #b7bdc9;
+  transition: transform .2s;
+}
+.nav-group-title:hover .group-arrow { color: #285c88; }
+.group-arrow.open { transform: rotate(0deg); }
+.group-arrow:not(.open) { transform: rotate(-90deg); }
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  margin: 2px 0;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: #4b5563;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.nav-item:hover { background: #f5f5f7; color: #1f2430; }
+.nav-item.active {
+  background: #e9f1f8;
+  color: #27587f;
+  font-weight: 600;
+}
+/* 独立一级入口（智能问答）：与分组标题平级的框式强调，不归属任何折叠分组 */
+.nav-item-standalone {
+  margin: 10px 0 8px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #27587f;
+  background: #fafbfd;
+  border: 1px solid #d7e6f4;
+}
+.nav-item-standalone:hover {
+  background: #f0f7ff;
+  border-color: #b9d5ef;
+  color: #1d567f;
+}
+.nav-item-standalone.active {
+  background: #e9f1f8;
+  border-color: #b9d5ef;
+  color: #27587f;
+}
+.nav-ico { font-size: 16px; }
+.nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: #d3e3f0;
+  color: #27587f;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+.side-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid #f0f0f2;
+}
+.side-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2f6b9d, #285c88);
+  color: #fff;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.side-user-meta { flex: 1; min-width: 0; }
+.side-user-name { font-size: 13px; font-weight: 600; color: #1f2430; }
+.side-user-role { font-size: 11px; color: #9aa1ad; }
+.side-logout { color: #9aa1ad; cursor: pointer; }
+.side-logout:hover { color: #ef4444; }
+
+/* ---------- 顶栏 + 内容 ---------- */
+.app-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-topbar {
+  height: 56px;
+  flex: none;
+  background: #fff;
+  border-bottom: 1px solid var(--zk-border, #ebedf0);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+}
+.crumbs { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.crumb-root { color: #9aa1ad; }
+.crumb-sep { color: #d3d7de; }
+.crumb-cur { color: #1f2430; font-weight: 600; }
+.top-right { display: flex; align-items: center; gap: 16px; font-size: 12.5px; }
+.sys-status { display: inline-flex; align-items: center; gap: 6px; color: #16a34a; }
+.sys-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.15);
+}
+.top-role { color: #285c88; font-weight: 600; }
+.app-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.fade-enter-active, .fade-leave-active { transition: opacity .18s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

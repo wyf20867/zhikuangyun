@@ -30,3 +30,7 @@ dist/
 .idea/
 .vscode/
 *.swp
+
+# 数据库（运行时数据，不进版本库）
+*.db
+backend/data/

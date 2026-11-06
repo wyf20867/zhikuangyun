@@ -70,13 +70,21 @@ def overview(
         alert_q = alert_q.filter(Alert.mine_id == em)
     pending_alerts = alert_q.count()
 
-    # 报警趋势（近7天按级别统计）
-    alert_trend_q = db.query(Alert).filter(Alert.created_at >= seven_days_ago)
+    # 报警级别统计：统计全部报警，与图表标题「报警级别统计」口径一致。
+    # 原来按 created_at >= 今天-6天 过滤，但演示库是静态种子数据，日期一过窗口
+    # 就只剩最后批量写入的那批「严重」报警，提示/一般被全部过滤 → 图上只有一根柱；
+    # 再往后所有级别都会变成 0。这里改为全量按级别聚合，结果稳定且不会误导。
+    alert_base_q = db.query(Alert)
     if em is not None:
-        alert_trend_q = alert_trend_q.filter(Alert.mine_id == em)
+        alert_base_q = alert_base_q.filter(Alert.mine_id == em)
     alert_stat_map = {1: 0, 2: 0, 3: 0}
-    for a in alert_trend_q.all():
-        alert_stat_map[a.level] = alert_stat_map.get(a.level, 0) + 1
+    for lv, cnt in (
+        alert_base_q.with_entities(Alert.level, func.count(Alert.id))
+        .group_by(Alert.level)
+        .all()
+    ):
+        if lv in alert_stat_map:
+            alert_stat_map[lv] = cnt
     alert_stat = [
         {"name": "提示", "value": alert_stat_map[1]},
         {"name": "一般", "value": alert_stat_map[2]},
@@ -128,6 +136,6 @@ def overview(
                 "occurred_at": a.alert_time.strftime("%Y-%m-%d %H:%M:%S") if a.alert_time else None,
                 "status": a.status,
             }
-            for a in alert_trend_q.order_by(Alert.created_at.desc()).limit(8).all()
+            for a in alert_base_q.order_by(Alert.created_at.desc()).limit(8).all()
         ],
     })

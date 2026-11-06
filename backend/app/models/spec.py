@@ -29,4 +29,8 @@ class QaLog(Base):
     question: Mapped[str] = mapped_column(String(500), nullable=False, comment="问题")
     answer: Mapped[str | None] = mapped_column(Text, comment="回答")
     matched: Mapped[int] = mapped_column(Integer, default=0, comment="命中条文数")
+    source: Mapped[str] = mapped_column(
+        String(20), default="offline", server_default="offline",
+        comment="问答来源：offline=本地离线检索 / online=在线大模型",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

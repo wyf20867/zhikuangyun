@@ -98,6 +98,7 @@ export const agentEvalCaseUpdate = (id, data) => request.put(`/agent/eval/cases/
 export const agentEvalCaseDelete = (id) => request.delete(`/agent/eval/cases/${id}`)
 export const agentEvalCaseImport = () => request.post('/agent/eval/cases/import')
 // 1.7.3/1.7.4/1.7.5 运行历史 / 重跑 / 双轨人工评价 / 运行详情（对比视图）
+export const deleteAgentHistory = (id) => request.delete(`/agent/history/${id}`)
 export const agentEvalRuns = () => request.get('/agent/eval/runs')
 export const agentEvalRunDetail = (id) => request.get(`/agent/eval/runs/${id}`)
 export const agentEvalRerun = (id) => request.post(`/agent/eval/runs/${id}/rerun`)
@@ -105,6 +106,17 @@ export const agentEvalReview = (id, data) => request.post(`/agent/eval/runs/${id
 
 // 内置规范条文（只读，32 条基线知识）
 export const agentArticleList = (params) => request.get('/agent/articles', { params })
+
+// ========== 模型服务管理 ==========
+export const listProviders = () => request.get('/model-service/providers')
+export const createProvider = (data) => request.post('/model-service/providers', data)
+export const updateProvider = (id, data) => request.put(`/model-service/providers/${id}`, data)
+export const deleteProvider = (id) => request.delete(`/model-service/providers/${id}`)
+export const setDefaultProvider = (id) => request.post(`/model-service/providers/${id}/default`)
+export const testProvider = (id) => request.post(`/model-service/providers/${id}/test`)
+export const vendorPresets = () => request.get('/model-service/vendors')
+export const getAgentSettings = () => request.get('/model-service/settings')
+export const updateAgentSettings = (data) => request.put('/model-service/settings', data)
 
 // ========== 系统管理 ==========
 export const listMines = (params) => request.get('/system/mines', { params })

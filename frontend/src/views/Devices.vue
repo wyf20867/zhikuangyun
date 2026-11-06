@@ -437,8 +437,8 @@ onMounted(() => {
   color: #1d2129;
   line-height: 1.6;
   padding: 8px 12px;
-  background: #f7f8fa;
+  background: #f7f8f9;
   border-radius: 6px;
-  border-left: 3px solid #1677ff;
+  border-left: 3px solid #6b7280;
 }
 </style>

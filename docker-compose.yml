@@ -6,12 +6,21 @@ services:
       - "8000:8000"
     environment:
       - DATABASE_URL=sqlite:////app/data/zhikuangyun.db
-      - JWT_SECRET=请在生产环境替换为强随机字符串
+      # 变量名与 app/config.py 的 Settings 字段保持一致（原 JWT_SECRET 读不到）
+      - JWT_SECRET_KEY=zk-docker-local-secret-2026
       - JWT_ALGORITHM=HS256
+      - CORS_ORIGINS=http://localhost:8080,http://127.0.0.1:8080
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
+      # 复用宿主机已下载的 bge 向量模型，容器内不再从 HuggingFace 下载
+      - EMBED_CACHE_DIR=/app/.model_cache/fastembed
+      - HF_HUB_OFFLINE=1
+      # 运行可观察性（LangSmith）：设置 LANGSMITH_API_KEY 即自动上报工具调用链路
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-智矿云-Agent}
     volumes:
       - backend-data:/app/data
-    restart: unless-stopped
+      - D:/zhikuangyun/.model_cache/fastembed:/app/.model_cache/fastembed:ro
+    restart: always
 
   frontend:
     build: ./frontend
@@ -20,7 +29,7 @@ services:
       - "8080:80"
     depends_on:
       - backend
-    restart: unless-stopped
+    restart: always
 
 volumes:
   backend-data:

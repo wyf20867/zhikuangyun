@@ -359,10 +359,10 @@ const envChartOption = computed(() => {
     xAxis: { type: 'category', data: times },
     yAxis: { type: 'value' },
     series: [
-      buildSeries('gas', '瓦斯', '#1677ff'),
+      buildSeries('gas', '瓦斯', '#6b7280'),
       buildSeries('co', '一氧化碳', '#f56c6c'),
       buildSeries('dust', '粉尘', '#e6a23c'),
-      buildSeries('temp', '温度', '#36cfc9'),
+      buildSeries('temp', '温度', '#9aa1ad'),
     ],
   }
 })
@@ -642,7 +642,7 @@ onMounted(() => {
   margin-bottom: 16px;
 }
 .env-item {
-  background: #f7f8fa;
+  background: #f7f8f9;
   border-radius: 8px;
   padding: 12px;
   text-align: center;

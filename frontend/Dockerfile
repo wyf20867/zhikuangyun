@@ -2,7 +2,11 @@
 FROM node:20-alpine AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+# 国内网络直连 registry.npmjs.org 会 ECONNRESET；用镜像源并替换 lock 里记录的 host
+RUN npm config set registry https://registry.npmmirror.com \
+ && npm config set fetch-retries 5 \
+ && npm config set fetch-timeout 120000 \
+ && npm install --no-audit --no-fund --replace-registry-host=always
 COPY . .
 RUN npm run build
 

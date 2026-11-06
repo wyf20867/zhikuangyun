@@ -135,9 +135,9 @@ def _api_key() -> str:
     return _env("DASHSCOPE_API_KEY")
 
 
-def _build_messages(body: AgentOnlineRequest, context: str = "") -> list[dict]:
-    # 关闭深度思考时换用精简提示，避免模型仍按思维链格式展开
-    system_prompt = SYSTEM_PROMPT_QUICK if body.mode == MODE_QUICK else SYSTEM_PROMPT
+def _build_messages(body: AgentOnlineRequest, context: str = "", custom_prompt: str = "") -> list[dict]:
+    # 编排页自定义系统提示词优先；未配置时按深度思考开关选择内置提示
+    system_prompt = custom_prompt or (SYSTEM_PROMPT_QUICK if body.mode == MODE_QUICK else SYSTEM_PROMPT)
     if context:
         system_prompt += (
             "\n\n## 本次检索到的相关规范条文（RAG 上下文）\n"
@@ -175,34 +175,74 @@ def _retrieve_context(question: str, db: Session, top_k: int = 5) -> tuple[str, 
     return "\n\n".join(lines), citations
 
 
-def _new_client(api_key: str):
+def _new_client(api_key: str, base_url: str | None = None):
     from openai import AsyncOpenAI
 
     return AsyncOpenAI(
         api_key=api_key,
-        base_url=QWEN_BASE_URL,
+        base_url=base_url or QWEN_BASE_URL,
         timeout=QWEN_TIMEOUT,
         max_retries=0,
     )
 
 
+def _resolve_provider(db: Session) -> dict:
+    """解析问答使用的模型服务商：优先库内默认配置（模型服务管理页），否则回退 .env"""
+    try:
+        from app.models.model_service import ModelProvider
+
+        p = (
+            db.query(ModelProvider)
+            .filter(ModelProvider.enabled == True, ModelProvider.is_default == True)  # noqa: E712
+            .first()
+        )
+        if p and p.api_key:
+            return {
+                "api_key": p.api_key,
+                "base_url": p.base_url or QWEN_BASE_URL,
+                "model": p.model or QWEN_MODEL,
+                "name": f"{p.name} · {p.model}",
+            }
+    except Exception:  # noqa: BLE001
+        pass
+    return {"api_key": _api_key(), "base_url": QWEN_BASE_URL, "model": QWEN_MODEL, "name": None}
+
+
+def _load_agent_settings(db: Session) -> dict | None:
+    """读取智能体编排配置（单例）；未配置或读失败返回 None（走内置默认）"""
+    try:
+        from app.models.model_service import AgentSetting
+
+        s = db.query(AgentSetting).order_by(AgentSetting.id).first()
+        if not s:
+            return None
+        return {
+            "system_prompt": (s.system_prompt or "").strip(),
+            "temperature": float(s.temperature) if s.temperature is not None else None,
+            "retrieval_enabled": bool(s.retrieval_enabled),
+            "top_k": int(s.top_k or 3),
+        }
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @router.get("/health")
-async def health(_=Depends(get_current_user)):
-    """检测通义千问模型连通性"""
-    api_key = _api_key()
-    if not api_key:
+async def health(db: Session = Depends(get_db), _=Depends(get_current_user)):
+    """检测模型连通性（优先库内默认服务商，回退 .env）"""
+    provider = _resolve_provider(db)
+    if not provider["api_key"]:
         return {
             "code": 1,
-            "message": "未配置环境变量 DASHSCOPE_API_KEY",
-            "data": {"status": "error", "model": QWEN_MODEL, "timeout": QWEN_TIMEOUT,
-                     "message": "未配置环境变量 DASHSCOPE_API_KEY"},
+            "message": "未配置模型服务商：请在「模型服务管理」添加默认服务商，或设置环境变量 DASHSCOPE_API_KEY",
+            "data": {"status": "error", "model": provider["model"], "timeout": QWEN_TIMEOUT,
+                     "message": "未配置模型服务商"},
         }
 
     try:
-        client = _new_client(api_key)
+        client = _new_client(provider["api_key"], provider["base_url"])
         await asyncio.wait_for(
             client.chat.completions.create(
-                model=QWEN_MODEL,
+                model=provider["model"],
                 messages=[{"role": "user", "content": "ok"}],
                 max_tokens=1,
                 stream=False,
@@ -212,7 +252,7 @@ async def health(_=Depends(get_current_user)):
         return {
             "code": 0,
             "message": "ok",
-            "data": {"status": "ok", "model": QWEN_MODEL, "timeout": QWEN_TIMEOUT},
+            "data": {"status": "ok", "model": provider["model"], "timeout": QWEN_TIMEOUT},
         }
     except asyncio.TimeoutError:
         msg = "模型连接超时"
@@ -221,43 +261,55 @@ async def health(_=Depends(get_current_user)):
     return {
         "code": 1,
         "message": msg,
-        "data": {"status": "error", "model": QWEN_MODEL, "timeout": QWEN_TIMEOUT, "message": msg},
+        "data": {"status": "error", "model": provider["model"], "timeout": QWEN_TIMEOUT, "message": msg},
     }
 
 
 @router.post("/ask-online")
-async def ask_online(body: AgentOnlineRequest, db: Session = Depends(get_db), _=Depends(get_current_user)):
+async def ask_online(body: AgentOnlineRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
     """AI 在线问答（RAG）：先检索本地规范条文作为上下文，再让大模型基于条文作答"""
 
     async def error_stream(message: str):
         yield _sse({"type": "error", "message": message})
         yield "data: [DONE]\n\n"
 
-    api_key = _api_key()
-    if not api_key:
+    provider = _resolve_provider(db)
+    if not provider["api_key"]:
         return StreamingResponse(
-            error_stream("未配置环境变量 DASHSCOPE_API_KEY，无法使用 AI 在线模式"),
+            error_stream("未配置模型服务商：请在「模型服务管理」添加默认服务商，或设置环境变量 DASHSCOPE_API_KEY"),
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )
 
-    client = _new_client(api_key)
+    client = _new_client(provider["api_key"], provider["base_url"])
     started = time.perf_counter()
-    # 先检索本地规范条文作为 RAG 上下文
-    context, rag_citations = _retrieve_context(body.question, db)
+    # 智能体编排配置：检索开关/召回条数/温度/自定义提示词
+    settings = _load_agent_settings(db)
+
+    # 先检索本地规范条文作为 RAG 上下文（编排页可关闭知识检索节点）
+    if settings is None or settings["retrieval_enabled"]:
+        context, rag_citations = _retrieve_context(body.question, db, top_k=settings["top_k"] if settings else 5)
+    else:
+        context, rag_citations = "", []
 
     # 关闭深度思考：不开思维链，也不向前端推送 thinking 事件，正文直接开始输出
     deep_think = body.mode != MODE_QUICK
 
+    create_kwargs: dict = {}
+    if settings and settings["temperature"] is not None:
+        create_kwargs["temperature"] = settings["temperature"]
+
     async def event_stream():
         thinking_started_at = None
         thinking_ended_at = None
+        answer_parts = []  # 累积正式回答文本，用于落问答日志
         try:
             stream = await client.chat.completions.create(
-                model=QWEN_MODEL,
-                messages=_build_messages(body, context),
+                model=provider["model"],
+                messages=_build_messages(body, context, custom_prompt=settings["system_prompt"] if settings else ""),
                 stream=True,
                 extra_body={"enable_thinking": deep_think},
+                **create_kwargs,
             )
             async for chunk in stream:
                 if not getattr(chunk, "choices", None):
@@ -276,6 +328,7 @@ async def ask_online(body: AgentOnlineRequest, db: Session = Depends(get_db), _=
                 if getattr(delta, "content", None):
                     if thinking_ended_at is not None and thinking_started_at is not None:
                         thinking_ended_at = time.perf_counter()
+                    answer_parts.append(delta.content)
                     yield _sse({"type": "answer", "content": delta.content})
         except asyncio.TimeoutError:
             yield _sse({"type": "error", "message": "AI 推理超时"})
@@ -299,6 +352,20 @@ async def ask_online(body: AgentOnlineRequest, db: Session = Depends(get_db), _=
             "citations": rag_citations,
         })
         yield "data: [DONE]\n\n"
+
+        # 落问答日志（source=online），与离线历史区分（仅正常完成才记录）
+        try:
+            from app.models.spec import QaLog
+            db.add(QaLog(
+                user_id=user.id,
+                question=body.question[:500],
+                answer="".join(answer_parts),
+                matched=len(rag_citations),
+                source="online",
+            ))
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()  # 历史写入失败不影响本次回答
 
     return StreamingResponse(
         event_stream(),

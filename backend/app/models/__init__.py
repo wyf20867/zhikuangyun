@@ -11,6 +11,8 @@ from app.models.spec import SpecArticle, QaLog
 from app.models.spec_vec import SpecArticleVec
 from app.models.spec_doc import SpecDocument, SpecChunk, SpecChunkVec
 from app.models.eval_log import EvalRun, EvalReview, EvalCase
+from app.models.agent_run import AgentRun
+from app.models.model_service import ModelProvider, AgentSetting
 
 __all__ = [
     "User", "Mine", "SafetyMetric", "PersonnelTrack",
@@ -18,4 +20,6 @@ __all__ = [
     "SpecArticle", "QaLog", "SpecArticleVec",
     "SpecDocument", "SpecChunk", "SpecChunkVec",
     "EvalRun", "EvalReview", "EvalCase",
+    "AgentRun",
+    "ModelProvider", "AgentSetting",
 ]

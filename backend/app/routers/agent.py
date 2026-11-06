@@ -10,7 +10,7 @@ from app.database import get_db
 from app.core.deps import get_current_user
 from app.models.spec import SpecArticle, QaLog
 from app.schemas.agent import AgentAskRequest
-from app.schemas.common import ok
+from app.schemas.common import ok, fail
 
 router = APIRouter(prefix="/agent", tags=["施工规范问答助手"])
 
@@ -146,7 +146,7 @@ def ask(
         # 直接复用检索候选作为引用（含条号、原文、分数、来源类型），与「检索测试」同源
         citations = cands
 
-    log = QaLog(user_id=user.id, question=question[:500], answer=answer, matched=len(cands))
+    log = QaLog(user_id=user.id, question=question[:500], answer=answer, matched=len(cands), source="offline")
     db.add(log)
     db.commit()
 
@@ -204,8 +204,20 @@ def history(
             "question": r.question,
             "answer": r.answer,
             "matched": r.matched,
+            "source": r.source or "offline",
             "created_at": r.created_at.strftime("%Y-%m-%d %H:%M:%S") if r.created_at else None,
         }
         for r in rows
     ]
     return ok({"list": items})
+
+
+@router.delete("/history/{log_id}")
+def delete_history(log_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """删除当前用户的一条问答记录（只能删自己的）"""
+    row = db.query(QaLog).filter(QaLog.id == log_id, QaLog.user_id == user.id).first()
+    if not row:
+        return fail("记录不存在", 404)
+    db.delete(row)
+    db.commit()
+    return ok({"id": log_id})

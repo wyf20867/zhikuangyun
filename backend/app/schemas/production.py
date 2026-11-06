@@ -1,5 +1,5 @@
 """生产调度 Schema"""
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pydantic import BaseModel
 
@@ -21,8 +21,6 @@ class ProductionPlanOut(BaseModel):
     status: int
     created_at: datetime
 
-
-from datetime import datetime
 
 class ProductionOutputOut(BaseModel):
     plan_date: date

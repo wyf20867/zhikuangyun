@@ -2,12 +2,11 @@
   <div class="agent-search-page">
     <div class="page-head">
       <div>
-        <h2 class="page-title">
-          <el-icon class="title-ico"><Search /></el-icon> 检索测试
-        </h2>
-        <p class="page-desc muted">
-          检索测试已合并进下方「评估用例」每行的展开区（左：检索候选，右：评估结论）；顶部「自由检索」保留 R-04 独立调用能力。可调 K / 模式观察召回效果（R-04/R-07），评估结论对应 R-05/R-06/R-09。
-        </p>
+        <div class="page-head-label">RAG Evaluation</div>
+        <div class="page-head-title">问答评估</div>
+        <div class="page-head-sub">
+          用固定问题检查回答与引用，记录人工评价，对比每次调整的效果。检索测试已合并进下方「评估用例」每行的展开区。
+        </div>
       </div>
       <div class="head-actions">
         <el-badge :value="history.length" :hidden="!history.length" type="info">
@@ -15,7 +14,6 @@
             <el-icon style="margin-right: 4px"><Clock /></el-icon>历史记录
           </el-button>
         </el-badge>
-        <el-button :icon="Back" @click="$router.push('/agent')">返回问答助手</el-button>
       </div>
     </div>
 
@@ -259,7 +257,7 @@
                 <el-switch :model-value="row.enabled" @change="(v) => toggleCase(row, v)" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="152" align="center">
+            <el-table-column label="操作" width="184" align="center">
               <template #default="{ row }">
                 <el-button size="small" text type="primary" @click="runEval([row.id])">运行</el-button>
                 <el-button size="small" text @click="openCaseDialog(row)">编辑</el-button>
@@ -336,7 +334,7 @@
                 <div class="muted">模式 {{ evalCompare.a.mode }} · K={{ evalCompare.a.top_k }}</div>
                 <div>命中 {{ pct(evalCompare.a.summary.hit_rate) }} · 有依据 {{ pct(evalCompare.a.summary.grounded_rate) }}</div>
                 <div>规则通过 {{ evalCompare.a.summary.machine_pass_rate != null ? pct(evalCompare.a.summary.machine_pass_rate) : '—' }}</div>
-                <div>耗时 {{ evalCompare.a.elapsed_ms }} ms</div>
+                <div>耗时 {{ fmtSec(evalCompare.a.elapsed_ms) }}</div>
               </div>
               <div class="cmp-col">
                 <div class="cmp-h">B · #{{ evalCompare.b.id }} · {{ fmtTime(evalCompare.b.created_at) }}</div>
@@ -344,14 +342,27 @@
                 <div>命中 {{ pct(evalCompare.b.summary.hit_rate) }} · 有依据 {{ pct(evalCompare.b.summary.grounded_rate) }}</div>
                 <div>规则通过 {{ evalCompare.b.summary.machine_pass_rate != null ? pct(evalCompare.b.summary.machine_pass_rate) : '—' }}</div>
                 <div>
-                  耗时 {{ evalCompare.b.elapsed_ms }} ms
-                  <span v-if="evalCompare.elapsed_degrade > 0.3" class="bad"> ⚠ 劣化 {{ pct(evalCompare.elapsed_degrade) }}</span>
+                  耗时 {{ fmtSec(evalCompare.b.elapsed_ms) }}
+                  <el-tooltip
+                    v-if="evalCompare.elapsed_degrade > 0.3"
+                    placement="top"
+                    :content="`性能劣化 = (B耗时 ${fmtSec(evalCompare.b.elapsed_ms)} − A耗时 ${fmtSec(evalCompare.a.elapsed_ms)}) / A耗时 ${fmtSec(evalCompare.a.elapsed_ms)} ≈ ${pct(evalCompare.elapsed_degrade)}；B 约为 A 的 ${(evalCompare.b.elapsed_ms / Math.max(1, evalCompare.a.elapsed_ms)).toFixed(1)} 倍。差异通常来自检索模式（hybrid 双路 vs vector 单路）、K 值或是否含离线问答`"
+                  >
+                    <span class="bad"> ⚠ 劣化 {{ pct(evalCompare.elapsed_degrade) }}</span>
+                  </el-tooltip>
                 </div>
               </div>
             </div>
             <div v-if="evalCompare.flips.length" class="cmp-flips">
-              <span class="muted">状态翻转：</span>
-              <span v-for="f in evalCompare.flips" :key="f.rid" class="rule-chip" :class="f.kind">R{{ f.rid }}: {{ f.pa }}→{{ f.pb }}</span>
+              <span class="muted">状态翻转（规则通过题数 A→B）：</span>
+              <el-tooltip
+                v-for="f in evalCompare.flips"
+                :key="f.rid"
+                placement="top"
+                :content="`R${f.rid} ${evalRuleMeta[f.rid]?.label || ''}：A 通过 ${f.pa} 题 → B 通过 ${f.pb} 题，${f.pb > f.pa ? '变好' : '变差'}`"
+              >
+                <span class="rule-chip" :class="f.kind">R{{ f.rid }}: {{ f.pa }}→{{ f.pb }}</span>
+              </el-tooltip>
             </div>
             <el-table :data="evalCompare.rows" size="small" border max-height="320" class="cmp-table">
               <el-table-column prop="id" label="#" width="44" />
@@ -625,7 +636,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Back, Clock, Plus } from '@element-plus/icons-vue'
+import { Clock, Plus } from '@element-plus/icons-vue'
 import {
   agentSearch, agentEvalSet, agentEvalStep, agentEvalRun,
   agentEvalRuns, agentEvalRunDetail, agentEvalRerun, agentEvalReview,
@@ -871,6 +882,11 @@ function ruleChipClass(m) {
 function fmtTime(t) {
   if (!t) return '—'
   return String(t).replace('T', ' ').slice(0, 19)
+}
+// 后端返回毫秒，界面统一按秒展示
+function fmtSec(ms) {
+  const n = Number(ms)
+  return Number.isFinite(n) ? `${(n / 1000).toFixed(1)} s` : '—'
 }
 
 // ===== 1.7.3 评估用例管理（增删改 / 启停 / 导入示例） =====
@@ -1258,7 +1274,7 @@ watch(evalTab, (t) => {
   font-size: 20px;
 }
 .title-ico {
-  color: #1677ff;
+  color: #6b7280;
 }
 .page-desc {
   margin: 0;
@@ -1354,7 +1370,7 @@ watch(evalTab, (t) => {
   transition: all 0.2s;
 }
 .hist-item:hover {
-  border-color: #bae0ff;
+  border-color: #e2e4e8;
   background: #f8fbff;
 }
 .hist-q {
@@ -1388,7 +1404,7 @@ watch(evalTab, (t) => {
   transition: all 0.2s;
 }
 .hit-item:hover {
-  border-color: #bae0ff;
+  border-color: #e2e4e8;
   background: #f8fbff;
 }
 .hit-head {
@@ -1451,7 +1467,7 @@ watch(evalTab, (t) => {
   color: #4e5969;
   white-space: pre-wrap;
   word-break: break-word;
-  background: #f7f8fa;
+  background: #f7f8f9;
   border-radius: 6px;
   padding: 6px 8px;
 }
@@ -1533,7 +1549,7 @@ watch(evalTab, (t) => {
 .stat-num {
   font-size: 24px;
   font-weight: 600;
-  color: #1677ff;
+  color: #6b7280;
   line-height: 1.2;
 }
 .stat-num .unit {
@@ -1703,6 +1719,10 @@ watch(evalTab, (t) => {
 /* 停用用例整行淡灰背景（需穿透到单元格） */
 .case-table :deep(.case-row-disabled td.el-table__cell) {
   background: #fafafa;
+}
+/* 操作列按钮紧凑排列，避免因默认 12px 间距换行 */
+.case-table :deep(.el-table__cell .el-button + .el-button) {
+  margin-left: 6px;
 }
 .case-table :deep(.case-row-disabled .case-q) {
   color: #a8abb2;

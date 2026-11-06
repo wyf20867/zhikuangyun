@@ -1,4 +1,4 @@
-"""智矿云后端入口"""
+"""智矿云后端入口（Agent 工具层 v2：personnel 按矿山隔离）"""
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import Base, engine
 from app.routers import auth, safety, personnel, operations, production, devices, dashboard, system, agent
-from app.routers import agent_online, agent_vector, agent_doc, agent_eval
+from app.routers import agent_online, agent_vector, agent_doc, agent_eval, agent_agent, model_service
 
 
 @asynccontextmanager
@@ -23,6 +23,20 @@ async def lifespan(app: FastAPI):
             _ensure_seeded(_db)
         finally:
             _db.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 兼容旧库：t_qa_log 可能缺少 source 列（用于区分在线/离线问答历史）
+    try:
+        from sqlalchemy import inspect, text
+
+        inspector = inspect(engine)
+        cols = [c["name"] for c in inspector.get_columns("t_qa_log")]
+        if "source" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text('ALTER TABLE t_qa_log ADD COLUMN source VARCHAR(20) NOT NULL DEFAULT "offline"')
+                )
     except Exception:  # noqa: BLE001
         pass
     yield
@@ -58,6 +72,8 @@ app.include_router(agent_online.router, prefix=API_PREFIX)
 app.include_router(agent_vector.router, prefix=API_PREFIX)
 app.include_router(agent_doc.router, prefix=API_PREFIX)
 app.include_router(agent_eval.router, prefix=API_PREFIX)
+app.include_router(agent_agent.router, prefix=API_PREFIX)
+app.include_router(model_service.router, prefix=API_PREFIX)
 
 
 @app.get("/", tags=["默认"])

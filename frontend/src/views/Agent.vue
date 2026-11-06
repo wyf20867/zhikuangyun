@@ -1,62 +1,46 @@
 <template>
   <div class="page-container agent-page">
-    <div class="page-title agent-title">
-      <span class="title-ico"><el-icon><ChatDotRound /></el-icon></span>
-      <span class="title-text">施工规范问答助手</span>
-      <el-tag size="small" :type="mode === 'online' ? 'warning' : 'success'" effect="plain">
-        {{ mode === 'online' ? 'Qwen3.8-Max · 深度推理' : '本地规范知识库 · 离线可用' }}
-      </el-tag>
-      <el-radio-group v-model="mode" size="small" class="mode-switch" @change="onModeChange">
-        <el-radio-button value="offline">离线模式</el-radio-button>
-        <el-radio-button value="online">AI 在线模式</el-radio-button>
-      </el-radio-group>
-      <!-- 深度思考开关（仅在线模式）：关掉后跳过思维链，正文直接逐字输出 -->
-      <el-tooltip
-        v-if="mode === 'online'"
-        placement="bottom"
-        :content="
-          deepThink
-            ? '开启：先展示思考过程再回答，更严谨、更深入，但等待更久'
-            : '关闭：跳过思考过程，回答直接输出，速度快约 2~3 倍'
-        "
-      >
-        <el-switch
-          v-model="deepThink"
-          size="small"
-          inline-prompt
-          active-text="深度思考"
-          inactive-text="快速回答"
-          class="think-switch"
-          @change="onDeepThinkChange"
-        />
-      </el-tooltip>
-    </div>
-
     <div class="agent-body">
       <!-- 左侧：对话区 -->
       <el-card shadow="never" class="chat-card">
         <div ref="msgBox" class="msg-box" @scroll.passive="onMsgScroll">
+          <!-- 会话标题：当前会话第一句提问 -->
+          <div v-if="sessionTitle" class="session-head">
+            <div class="session-title">{{ sessionTitle }}</div>
+            <div class="session-saved muted">已保存到会话历史</div>
+          </div>
           <div
             v-for="(m, i) in messages"
             :key="i"
             class="msg-row"
             :class="m.role === 'user' ? 'msg-user' : 'msg-bot'"
           >
-            <el-avatar :size="34" :style="m.role === 'user' ? 'background:#1677ff' : 'background:#36a3f7'">
-              <el-icon><component :is="m.role === 'user' ? 'User' : 'Star'" /></el-icon>
+            <el-avatar :size="34" class="msg-avatar" :class="m.role === 'user' ? 'avatar-user' : 'avatar-bot'">
+              <template v-if="m.role === 'user'">你</template>
+              <el-icon v-else><Star /></el-icon>
             </el-avatar>
             <div class="msg-main">
+              <div v-if="m.role !== 'user'" class="bot-name">智矿云助手</div>
               <div class="bubble">
+                <!-- 工具调用步骤（智能体模式）：模型每调一次工具展示一行 -->
+                <div v-if="m.tools && m.tools.length" class="tool-steps">
+                  <div v-for="(t, idx) in m.tools" :key="idx" class="tool-step">
+                    <span class="tool-tag">
+                      <el-icon class="tool-ico"><SetUp /></el-icon>
+                      {{ toolName(t.name) }}
+                    </span>
+                    <span class="tool-args muted">{{ toolArgsText(t) }}</span>
+                  </div>
+                </div>
+
                 <!-- 思考过程（在线模式） -->
                 <div v-if="m.thinking !== undefined && m.thinking !== null" class="thinking-box">
                   <div class="thinking-head" @click="toggleThinking(m)">
                     <el-icon class="thinking-arrow">
                       <component :is="m.thinkingExpanded ? 'ArrowDown' : 'ArrowRight'" />
                     </el-icon>
-                    <span class="thinking-title">思考过程</span>
-                    <el-tag size="small" type="warning" effect="plain">
-                      耗时 {{ (m.thinkingElapsed || 0).toFixed(1) }} s
-                    </el-tag>
+                    <span class="thinking-title">{{ m.mode === 'agent' ? '推理轨迹' : '思考过程' }}</span>
+                    <span class="thinking-cost">耗时 {{ (m.thinkingElapsed || 0).toFixed(1) }} s</span>
                     <span class="thinking-toggle">{{ m.thinkingExpanded ? '收起' : '展开' }}</span>
                   </div>
                   <div v-show="m.thinkingExpanded" class="thinking-content">
@@ -89,20 +73,25 @@
                 </div>
               </div>
               <div class="msg-meta">
+                <!-- 匹配度只属于 RAG 检索链路；智能体是工具调用，不展示检索匹配度 -->
                 <el-tag
-                  v-if="m.confidence"
+                  v-if="m.confidence && m.mode !== 'agent'"
                   size="small"
-                  :type="confTag(m.confidence)"
+                  type="info"
                   effect="plain"
                 >
                   匹配度：{{ confText(m.confidence) }}
                 </el-tag>
-                <span v-if="m.elapsed_ms !== undefined" class="muted">{{ m.mode === 'online' ? '回答耗时' : '检索耗时' }} {{ m.elapsed_ms }} ms</span>
-                <el-tag v-if="m.mode" size="small" effect="plain" :type="m.mode === 'online' ? 'warning' : 'success'">
-                  {{ m.mode === 'online' ? (m.thinking === null ? 'AI 快速' : 'AI 在线') : '离线' }}
+                <span v-if="m.elapsed_ms !== undefined" class="muted elapsed-text">{{ m.streaming && !m.costFinal ? '已用时' : (m.mode === 'offline' ? '检索耗时' : '回答耗时') }} {{ formatMs(m.elapsed_ms) }}</span>
+                <el-tag v-if="m.mode === 'agent' && m.tool_calls" size="small" effect="plain" type="info">
+                  工具调用 {{ m.tool_calls }} 次 · {{ m.tool_rounds }} 轮
                 </el-tag>
-                <el-tag v-if="m.mode === 'offline'" size="small" effect="plain" :type="m.used_vector ? 'primary' : 'info'">
-                  {{ m.used_vector ? '语义检索' : '关键词检索' }}
+                <!-- 统一链路：模型不可用时自动降级，标注为「本地检索兜底」而非另一个引擎 -->
+                <el-tag v-if="m.mode === 'offline' && m.used_vector !== undefined" size="small" effect="plain" type="info">
+                  本地检索兜底 · {{ m.used_vector ? '语义检索' : '关键词检索' }}
+                </el-tag>
+                <el-tag v-if="m.mode === 'online'" size="small" effect="plain" type="info">
+                  历史会话
                 </el-tag>
                 <el-button
                   class="msg-del"
@@ -116,9 +105,9 @@
             </div>
           </div>
 
-          <!-- 等待中 -->
-          <div v-if="sending" class="msg-row msg-bot">
-            <el-avatar :size="34" style="background:#36a3f7">
+          <!-- 等待中：仅在尚未出现流式回答气泡时显示（避免与流式气泡重复） -->
+          <div v-if="sending && !hasStreamingBot" class="msg-row msg-bot">
+            <el-avatar :size="34" class="msg-avatar avatar-bot">
               <el-icon><Star /></el-icon>
             </el-avatar>
             <div class="msg-main">
@@ -144,153 +133,107 @@
           回到最新
         </el-button>
 
-        <!-- 输入区 -->
-        <div class="input-area">
+        <!-- 输入区：圆角容器 -->
+        <div class="composer">
           <el-input
             v-model="input"
             type="textarea"
-            :rows="2"
+            :rows="3"
             resize="none"
             maxlength="500"
-            placeholder="请输入施工/安全问题，例如：瓦斯超限多少必须撤人？（Enter 发送，Shift+Enter 换行）"
+            class="composer-input"
+            placeholder="向你的知识库提问…（Enter 发送，Shift+Enter 换行）"
             @keydown.enter="onEnter"
           />
-          <div class="input-actions">
-            <span class="save-tip muted">对话已本地保存，刷新或重进不丢失</span>
-            <el-button :icon="Delete" :disabled="sending" @click="clearChat">清空对话</el-button>
-            <el-button v-if="streaming" type="danger" :icon="VideoPause" @click="stopGenerate">停止生成</el-button>
-            <el-button type="primary" :icon="Promotion" :loading="sending && !streaming" @click="submit(input)">
-              发送
-            </el-button>
+          <div class="composer-foot">
+            <el-tooltip
+              placement="top"
+              :content="
+                deepThink
+                  ? '思考模式：逐步展示模型决定调哪个工具、传了什么参数、工具返回了什么'
+                  : '快速回答：只展示最终回答与工具步骤，不输出思考内容'
+              "
+            >
+              <el-switch
+                v-model="deepThink"
+                size="small"
+                inline-prompt
+                active-text="思考模式"
+                inactive-text="快速回答"
+                class="think-switch"
+                @change="onDeepThinkChange"
+              />
+            </el-tooltip>
+            <span class="save-tip muted">RAG 知识检索 + 业务工具 · 回车发送</span>
+            <div class="composer-btns">
+              <el-button v-if="streaming" size="small" type="danger" plain :icon="VideoPause" @click="stopGenerate">
+                停止生成
+              </el-button>
+              <button class="send-btn" :disabled="sending && !streaming" title="发送" @click="submit(input)">
+                <el-icon :size="18"><Promotion /></el-icon>
+              </button>
+            </div>
           </div>
+        </div>
+        <div class="composer-below">
+          <span class="muted">回答的内容请结合原始资料核对。</span>
+          <el-button text :icon="Plus" class="newchat-link" @click="newChat">新对话</el-button>
         </div>
       </el-card>
 
-      <!-- 右侧：辅助面板 -->
+      <!-- 右侧：会话历史 + 知识库概览 -->
       <div class="side-panel">
-        <div class="side-tools">
-          <span class="side-tools-title">辅助面板</span>
-          <el-button size="small" text @click="toggleAllPanels">
-            {{ allOpen ? '全部收起' : '全部展开' }}
-          </el-button>
-        </div>
-        <!-- AI 模型信息（仅在线模式） -->
-        <div v-if="mode === 'online'" class="side-card">
-          <div class="side-card-head" @click="panels.model = !panels.model">
-            <span class="side-card-title"><el-icon class="head-ico ico-purple"><MagicStick /></el-icon> AI 模型</span>
-            <el-icon class="fold-arrow" :class="{ open: panels.model }"><ArrowDown /></el-icon>
-          </div>
-          <div v-show="panels.model" class="side-card-body">
-          <div class="model-info">
-            <div class="model-row">
-              <span class="model-label">模型名称</span>
-              <span class="model-value">{{ modelInfo.model || 'qwen-max-latest' }}</span>
+        <!-- 会话历史（主卡） -->
+        <el-card shadow="never" class="hist-card">
+          <template #header>
+            <div class="hist-head">
+              <span class="hist-title"><el-icon><Clock /></el-icon> 会话历史</span>
             </div>
-            <div class="model-row">
-              <span class="model-label">运行模式</span>
-              <el-tag size="small" type="warning" effect="plain">深度推理（思维链）</el-tag>
+            <div class="hist-sub muted">随时回顾，接着上次继续聊</div>
+            <el-button class="new-chat-btn" type="primary" plain :icon="Plus" @click="newChat">新建对话</el-button>
+          </template>
+          <!-- 固定 5 条高度：不足时留白，超出时列表内部滚动，卡片高度恒定 -->
+          <div class="hist-list">
+            <template v-if="!currentSessions.length">
+              <el-empty description="暂无会话，提问后会自动保存" :image-size="56" />
+            </template>
+            <template v-else>
+              <div
+                v-for="s in currentSessions"
+                :key="s.id"
+                class="hist-item"
+                :class="{ current: s.id === sessionId }"
+                @click="openSession(s)"
+              >
+                <el-icon class="hist-ico"><ChatDotRound /></el-icon>
+                <div class="hist-meta">
+                  <div class="history-q">{{ s.title }}</div>
+                  <div class="history-time muted">{{ s.time }} · {{ s.count }} 轮对话</div>
+                </div>
+                <el-icon class="hist-del" title="删除整段会话" @click.stop="delSession(s)"><Delete /></el-icon>
+              </div>
+            </template>
+          </div>
+        </el-card>
+
+        <!-- 知识库概览 -->
+        <el-card shadow="never" class="kb-card">
+          <template #header>
+            <div class="hist-head">
+              <span class="hist-title">知识库概览</span>
+              <el-link type="primary" :underline="false" @click="goDocs">管理 →</el-link>
             </div>
-            <div class="model-row">
-              <span class="model-label">超时时间</span>
-              <span class="model-value">{{ modelInfo.timeout || 120 }} 秒</span>
-            </div>
-            <div class="model-row">
-              <span class="model-label">连接状态</span>
-              <el-tag size="small" :type="healthTag.type" effect="plain">
-                {{ healthTag.text }}
-              </el-tag>
-              <el-button size="small" text :loading="healthLoading" @click="loadHealth">检测</el-button>
+          </template>
+          <div class="kb-doc-row">
+            <span class="kb-doc-ico"><el-icon :size="18"><Document /></el-icon></span>
+            <div class="kb-doc-meta">
+              <div class="kb-doc-num">共收录 {{ kbTotal }} 条规范条文</div>
+              <div class="kb-doc-sub muted">另有 {{ docList.length }} 份上传资料 · 回答基于内置规范与已上传资料</div>
             </div>
           </div>
-          </div>
-        </div>
+        </el-card>
 
-        <div class="side-card">
-          <div class="side-card-head" @click="panels.kb = !panels.kb">
-            <span class="side-card-title"><el-icon class="head-ico ico-blue"><Reading /></el-icon> 知识库概览</span>
-            <el-icon class="fold-arrow" :class="{ open: panels.kb }"><ArrowDown /></el-icon>
-          </div>
-          <div v-show="panels.kb" class="side-card-body">
-          <div class="kb-total">
-            共收录 <b>{{ kbTotal }}</b> 条规范条文
-          </div>
-          <div class="vec-status">
-            <span class="muted">语义索引：</span>
-            <el-tag size="small" effect="plain" :type="vectorStatus.ready ? 'success' : 'info'">
-              {{ vectorStatus.ready ? `已就绪 ${vectorStatus.indexed}/${vectorStatus.total}` : '未建立' }}
-            </el-tag>
-            <el-button
-              v-if="auth.role === 'admin'"
-              size="small"
-              text
-              :loading="reindexLoading"
-              @click="doReindex"
-            >
-              重建
-            </el-button>
-          </div>
-          <div class="kb-cats">
-            <el-tag
-              v-for="c in categories"
-              :key="c.category"
-              size="small"
-              effect="plain"
-              class="kb-cat"
-              @click="submit(c.category)"
-            >
-              {{ c.category }} · {{ c.count }}
-            </el-tag>
-          </div>
-          </div>
-        </div>
-
-        <!-- 资料管理（RAG）：点击打开独立知识库管理弹窗 -->
-        <div class="side-card">
-          <div class="side-card-head" @click="openRagDialog">
-            <span class="side-card-title"><el-icon class="head-ico ico-green"><FolderOpened /></el-icon> 资料管理（RAG）</span>
-            <el-tag v-if="docList.length" size="small" effect="plain" class="count-tag">{{ docList.length }}</el-tag>
-            <el-icon class="fold-arrow"><ArrowRight /></el-icon>
-          </div>
-        </div>
-
-        <!-- 检索测试已独立为 /agent-search 页面（左侧菜单可进） -->
-
-        <div class="side-card">
-          <div class="side-card-head" @click="panels.hot = !panels.hot">
-            <span class="side-card-title"><el-icon class="head-ico ico-orange"><MagicStick /></el-icon> 常用问题</span>
-            <el-icon class="fold-arrow" :class="{ open: panels.hot }"><ArrowDown /></el-icon>
-          </div>
-          <div v-show="panels.hot" class="side-card-body">
-          <div
-            v-for="q in hotQuestions"
-            :key="q"
-            class="hot-item"
-            @click="submit(q)"
-          >
-            <el-icon><ArrowRight /></el-icon>
-            <span>{{ q }}</span>
-          </div>
-          </div>
-        </div>
-
-        <div class="side-card">
-          <div class="side-card-head" @click="panels.history = !panels.history">
-            <span class="side-card-title"><el-icon class="head-ico ico-gray"><Clock /></el-icon> 最近提问</span>
-            <el-icon class="fold-arrow" :class="{ open: panels.history }"><ArrowDown /></el-icon>
-          </div>
-          <div v-show="panels.history" class="side-card-body">
-          <el-empty v-if="!historyList.length" description="暂无记录" :image-size="60" />
-          <div
-            v-for="h in historyList"
-            :key="h.id"
-            class="history-item"
-            @click="submit(h.question)"
-          >
-            <div class="history-q">{{ h.question }}</div>
-            <div class="history-time">{{ h.created_at }} · 命中 {{ h.matched }} 条</div>
-          </div>
-          </div>
-        </div>
+        <div class="side-foot muted">* 会话仅对当前账号可见</div>
       </div>
     </div>
 
@@ -306,7 +249,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="支持 .txt / .md / .pdf / .docx / .doc 资料文件"
+        title="支持 .txt / .md / .markdown / .pdf / .docx / .doc 资料文件"
         description="导入后自动分块并建立向量索引，离线问答时即可引用这些资料作答。"
       />
 
@@ -367,7 +310,7 @@
           <el-icon class="rag-upload-icon"><UploadFilled /></el-icon>
           <div class="el-upload__text">将资料拖到此处，或<em>点击选择文件</em></div>
           <template #tip>
-            <div class="el-upload__tip muted">支持 .txt / .md / .markdown / .pdf / .docx / .doc，导入后立即分块并建索引</div>
+            <div class="el-upload__tip muted">导入后立即分块并建立向量索引</div>
           </template>
         </el-upload>
         <div v-else class="muted rag-tip">当前角色无导入权限（需管理员）</div>
@@ -381,7 +324,7 @@
           </el-button>
         </div>
         <el-empty v-if="!docList.length" description="暂无资料，请先导入" :image-size="60" />
-        <div v-for="d in docList" :key="d.id" class="doc-item">
+        <div v-for="d in visibleDocs" :key="d.id" class="doc-item">
           <div class="doc-name" :title="d.name">{{ d.name }}</div>
           <div class="doc-meta muted">
             {{ d.chunk_count }} 片段 · {{ d.char_count }} 字 · 已索引 {{ d.indexed }}
@@ -406,6 +349,12 @@
               删除
             </el-button>
           </div>
+        </div>
+        <div v-if="docList.length > DOC_PREVIEW_COUNT" class="doc-fold">
+          <el-button size="small" text type="primary" @click="docExpanded = !docExpanded">
+            {{ docExpanded ? '收起' : `展开全部（${docList.length}）` }}
+            <el-icon><component :is="docExpanded ? 'ArrowUp' : 'ArrowDown'" /></el-icon>
+          </el-button>
         </div>
       </div>
 
@@ -458,11 +407,13 @@
 
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Promotion, VideoPause } from '@element-plus/icons-vue'
+import { Delete, Promotion, VideoPause, Plus, ChatDotRound, Document, Clock } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { beginRun, endRun, liveRun, sending, streaming, runMessages, runMode } from '@/stores/agentRun'
 import {
-  agentAsk, agentHotQuestions, agentCategories, agentHistory, agentHealthCheck,
+  agentAsk, agentHotQuestions, agentCategories, agentHealthCheck,
   agentAskHybrid, agentVectorStatus, agentReindex,
   agentDocList, agentDocUpload, agentDocChunks, agentDocDelete, agentDocReindex,
   agentArticleList,
@@ -470,16 +421,17 @@ import {
 
 const msgBox = ref(null)
 const input = ref('')
-const sending = ref(false)
-const streaming = ref(false)
+// sending / streaming 由 stores/agentRun 全局持有：切页面后旧实例的收尾也能同步给新实例
 const messages = ref([])
 const hotQuestions = ref([])
 const categories = ref([])
-const historyList = ref([])
 const kbTotal = ref(0)
 
-// 问答模式：offline = 本地知识库离线检索，online = 通义千问在线推理
-const mode = ref('offline')
+// RAG 与 Agent 已整合为一条链路：不再提供「智能问答 / AI 智能体」二选一。
+// 统一入口固定走 /agent/ask-agent，由模型自主决定调用知识检索（RAG）、业务查询等工具；
+// 模型服务不可用时自动降级为本地混合检索，用户无需切换引擎、会话历史也不再分桶。
+const mode = ref('agent')
+const aiAvailable = ref(false)
 // 在线模式流式阶段：thinking = 深度推理中，answer = 生成回答中
 const stage = ref('thinking')
 // 深度思考开关：关闭后不展示思维链，正文直接流式输出（选择记在本地，刷新后保留）
@@ -493,10 +445,11 @@ const healthStatus = ref('')
 const vectorStatus = ref({})
 const reindexLoading = ref(false)
 const auth = useAuthStore()
+const router = useRouter()
 
-// 右侧面板折叠状态：管理类默认收起，信息类默认展开
+// 右侧面板折叠状态：默认只展开模型选择与最近提问，其余收起
 // （资料管理已改为独立弹窗，不再属于折叠面板）
-const panels = reactive({ model: true, kb: true, search: false, hot: true, history: true })
+const panels = reactive({ model: true, kb: false, search: false, hot: false, history: true })
 
 const allOpen = computed(() => Object.values(panels).every(Boolean))
 function toggleAllPanels() {
@@ -510,6 +463,12 @@ function toggleAllPanels() {
 const docList = ref([])
 const uploadLoading = ref(false)
 const ragDialog = ref(false)
+// 已入库资料默认只展示前 3 条，可展开全部
+const DOC_PREVIEW_COUNT = 3
+const docExpanded = ref(false)
+const visibleDocs = computed(() =>
+  docExpanded.value ? docList.value : docList.value.slice(0, DOC_PREVIEW_COUNT)
+)
 // 内置规范条文（只读基线知识，与上传资料分开统计）
 const articles = ref([])
 const articleTotal = ref(0)
@@ -521,17 +480,103 @@ const chunkDoc = ref(null)
 const chunkList = ref([])
 const searchForm = ref(null) // 检索测试已独立为 /agent-search 页面
 
-// 对话记忆：按模式分别存 localStorage，刷新/重进页面不丢失
+// 对话记忆：按「账号 + 引擎桶」隔离存 localStorage，刷新/重进页面不丢失。
+// 以前只用 zk_agent_* 全站共用，切换账号会看到别人的会话历史和画布。
 const CHAT_STORE_KEY = 'zk_agent_chat'
 const MAX_STORED = 60
 
-function storeKeyOf(m) {
-  return `${CHAT_STORE_KEY}_${m}`
+function userScope() {
+  try {
+    const info = JSON.parse(localStorage.getItem('zk_user_info') || 'null')
+    return String(info?.username || info?.real_name || 'anonymous')
+  } catch (err) {
+    return 'anonymous'
+  }
+}
+const SCOPE = userScope() // 与本次组件挂载绑定，保证内存数据和存储键属于同一账号
+function scopedKey(base) {
+  return `${base}__u_${SCOPE}`
+}
+// 一次性迁移：把旧的（无账号后缀）数据归给首次打开页面的账号，避免升级后历史凭空消失；
+// 之后登录的其他账号是干净的空历史，全局标记保证不会把同一份旧数据复制给每个人。
+function migrateLegacyKeys() {
+  try {
+    if (SCOPE === 'anonymous' || localStorage.getItem('zk_agent_scope_v2')) return
+    const pairs = [
+      ['zk_agent_sessions', scopedKey('zk_agent_sessions')],
+      ['zk_agent_current_session', scopedKey('zk_agent_current_session')],
+      ...['rag', 'agent', 'online', 'offline'].map((b) => [
+        `${CHAT_STORE_KEY}_${b}`,
+        scopedKey(`${CHAT_STORE_KEY}_${b}`),
+      ]),
+    ]
+    for (const [oldKey, newKey] of pairs) {
+      const val = localStorage.getItem(oldKey)
+      if (val && !localStorage.getItem(newKey)) localStorage.setItem(newKey, val)
+    }
+    localStorage.setItem('zk_agent_scope_v2', '1')
+  } catch (err) {
+    // 忽略（如隐私模式禁用 localStorage）
+  }
 }
 
-function loadMessages(m) {
+// 统一链路后只有一个会话桶：RAG 问答与 Agent 问答的历史不再分离。
+// 旧版本的 rag / agent / online / offline 分桶会在首次加载时合并到 unified，避免历史"丢失/重现"。
+const UNIFIED_BUCKET = 'unified'
+function bucketOf(_m) {
+  return UNIFIED_BUCKET
+}
+
+function storeKeyOf(m) {
+  return scopedKey(`${CHAT_STORE_KEY}_${m}`)
+}
+
+function migrateUnified() {
   try {
-    const raw = localStorage.getItem(storeKeyOf(m))
+    if (localStorage.getItem('zk_agent_unified_v1')) return
+    // 画布：优先保留 agent 桶，其次 rag 桶，最后旧 online/offline 桶
+    const canvasKey = storeKeyOf(UNIFIED_BUCKET)
+    if (!localStorage.getItem(canvasKey)) {
+      const old = ['agent', 'rag', 'online', 'offline']
+        .map((b) => localStorage.getItem(storeKeyOf(b)))
+        .find(Boolean)
+      if (old) localStorage.setItem(canvasKey, old)
+    }
+    // 会话列表：合并四个旧桶，按 id 去重，新的在前
+    const sk = scopedKey('zk_agent_sessions')
+    let obj = {}
+    try { obj = JSON.parse(localStorage.getItem(sk) || '{}') || {} } catch (e) { obj = {} }
+    const merged = []
+    const seen = new Set()
+    // weather_query 联调时留下的「今天天气怎么样」演示会话不是真实业务提问，
+    // 合并时不再带进统一链路的历史列表（仅影响列表展示，原始旧桶数据不删除）。
+    const isWeatherDemo = (s) => /天气/.test(String(s?.title || ''))
+    for (const b of ['agent', 'rag', 'online', 'offline']) {
+      for (const s of (Array.isArray(obj[b]) ? obj[b] : [])) {
+        if (!s || s.id == null || seen.has(s.id) || isWeatherDemo(s)) continue
+        seen.add(s.id)
+        merged.push(s)
+      }
+    }
+    merged.sort((a, b) => (b.id || 0) - (a.id || 0))
+    obj[UNIFIED_BUCKET] = merged.slice(0, 30)
+    localStorage.setItem(sk, JSON.stringify(obj))
+    // 当前会话 id 也并到统一桶
+    const ck = scopedKey('zk_agent_current_session')
+    let cur = {}
+    try { cur = JSON.parse(localStorage.getItem(ck) || '{}') || {} } catch (e) { cur = {} }
+    const id = cur.agent ?? cur.rag ?? cur.online ?? cur.offline ?? null
+    cur[UNIFIED_BUCKET] = id
+    localStorage.setItem(ck, JSON.stringify(cur))
+    localStorage.setItem('zk_agent_unified_v1', '1')
+  } catch (err) {
+    // 忽略（如隐私模式禁用 localStorage）
+  }
+}
+
+function loadMessages(_m) {
+  try {
+    const raw = localStorage.getItem(storeKeyOf(UNIFIED_BUCKET))
     if (!raw) return null
     const list = JSON.parse(raw)
     if (!Array.isArray(list) || !list.length) return null
@@ -542,10 +587,13 @@ function loadMessages(m) {
   }
 }
 
-function saveMessages() {
+function saveMessages(forceSource, forceMode) {
+  // 后台流式未完成时也保存已生成的部分（不序列化 streaming 字段，恢复后不会残留光标），
+  // 这样切页面、甚至刷新，都不会把正在生成的回答弄丢。
+  // forceSource/forceMode：提问发起时的画布与引擎，防止中途切换引擎后写错桶。
+  const source = forceSource || runMessages(messages.value) || []
   try {
-    const list = messages.value
-      .filter((m) => !m.streaming)
+    const list = source
       .slice(-MAX_STORED)
       .map((m) => ({
         role: m.role,
@@ -558,10 +606,146 @@ function saveMessages() {
         elapsed_ms: m.elapsed_ms,
         mode: m.mode,
         used_vector: m.used_vector,
+        tool_calls: m.tool_calls,
+        tool_rounds: m.tool_rounds,
+        tools: m.tools || [],
       }))
-    localStorage.setItem(storeKeyOf(mode.value), JSON.stringify(list))
+    localStorage.setItem(storeKeyOf(bucketOf(forceMode || runMode(mode.value))), JSON.stringify(list))
   } catch (err) {
     // 忽略（如隐私模式禁用 localStorage）
+  }
+  upsertSession(forceSource, forceMode)
+}
+
+// 会话历史：一次对话（提问 → 新建对话前）= 一条记录，按账号隔离、单一桶存 localStorage
+const SESSIONS_KEY = scopedKey('zk_agent_sessions')
+const SESSION_CUR_KEY = scopedKey('zk_agent_current_session')
+migrateLegacyKeys() // 先把旧版无账号后缀的数据归到当前账号
+migrateUnified() // 再把 rag/agent/online/offline 分桶合并为统一桶
+const MAX_SESSIONS = 30
+const sessionId = ref(null) // 当前画布所属会话 id（用于列表高亮）
+const sessions = ref(loadSessions())
+
+// 当前会话 id 必须跨刷新保留。以前只放在内存里，刷新后变 null，
+// 再提问就新建一条历史，于是出现两条「你有什么用」。
+// 一个会话里可以有很多轮问答，只有点「新建对话」才换 id。
+function loadCurrentIds() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(SESSION_CUR_KEY) || '{}')
+    return obj && typeof obj === 'object' ? obj : {}
+  } catch (err) {
+    return {}
+  }
+}
+const currentIds = loadCurrentIds()
+function persistCurrentIds() {
+  try {
+    localStorage.setItem(SESSION_CUR_KEY, JSON.stringify(currentIds))
+  } catch (err) {
+    // 忽略
+  }
+}
+function currentIdOf(m) {
+  return currentIds[bucketOf(m)] ?? null
+}
+function setCurrentId(m, id) {
+  if (id == null) delete currentIds[bucketOf(m)]
+  else currentIds[bucketOf(m)] = id
+  persistCurrentIds()
+}
+// 会话被删掉后，别再挂着一个失效 id
+function validSessionId(m, id) {
+  if (id == null) return null
+  return (sessions.value[bucketOf(m)] || []).some((s) => s.id === id) ? id : null
+}
+
+function loadSessions() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(SESSIONS_KEY) || '{}')
+    return obj && typeof obj === 'object' ? obj : {}
+  } catch (err) {
+    return {}
+  }
+}
+
+function persistSessions() {
+  try {
+    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions.value))
+  } catch (err) {
+    // 忽略
+  }
+}
+
+function fmtNow() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+// 当前引擎桶的会话列表（新的在前），附轮数统计
+const currentSessions = computed(() =>
+  (sessions.value[bucketOf(mode.value)] || []).map((s) => ({
+    ...s,
+    count: s.messages.filter((m) => m.role === 'user').length,
+  }))
+)
+
+// 每次保存画布时同步所属会话：同一会话只保留一条记录（标题=第一句提问，内容=整段对话）
+function upsertSession(forceSource, forceMode) {
+  const m0 = forceMode || runMode(mode.value)
+  const bk = bucketOf(m0)
+  const list = (forceSource || runMessages(messages.value) || []).slice(-MAX_STORED)
+  const firstUser = list.find((m) => m.role === 'user')
+  if (!firstUser) return // 画布上只有欢迎语，还不算一次会话
+  // 会话 id 以「该引擎桶的当前会话」为准：刷新、切页面回来都追加到同一条记录，
+  // 一个会话里自然累积多轮问答；只有「新建对话」/「删除会话」才换 id。
+  // 直接用持久化的「当前会话」；删会话/新建对话时已清空，这里不再按列表校验，
+  // 否则首次提问（记录还没落库）会被判为失效而生成第二个 id。
+  let sid = currentIdOf(m0)
+  if (sid == null) sid = Date.now()
+  setCurrentId(m0, sid)
+  if (!forceMode) sessionId.value = sid
+  const bucket = sessions.value[bk] || (sessions.value[bk] = [])
+  const entry = {
+    id: sid,
+    title: firstUser.text.slice(0, 40),
+    time: fmtNow(),
+    messages: list.slice(-MAX_STORED),
+  }
+  const idx = bucket.findIndex((s) => s.id === sid)
+  if (idx >= 0) bucket.splice(idx, 1)
+  bucket.unshift(entry) // 继续聊过的会话提到列表最前
+  if (bucket.length > MAX_SESSIONS) bucket.length = MAX_SESSIONS
+  persistSessions()
+}
+
+// 打开会话：整段对话恢复到画布，接着聊
+function openSession(s) {
+  if (streaming.value) {
+    ElMessage.warning('正在生成回答，请先停止或等待完成')
+    return
+  }
+  sessionId.value = s.id
+  setCurrentId(mode.value, s.id)
+  messages.value = s.messages.map((m) => ({ ...m, streaming: false }))
+  saveMessages() // 画布缓存也切到这个会话，刷新后不会串回别的对话
+  scrollToBottom()
+}
+
+// 删除整段会话
+function delSession(s) {
+  if (streaming.value) {
+    ElMessage.warning('正在生成回答，请先停止或等待完成')
+    return
+  }
+  const bk = bucketOf(mode.value)
+  sessions.value[bk] = (sessions.value[bk] || []).filter((x) => x.id !== s.id)
+  persistSessions()
+  // 删的若是当前打开的会话，连画布一起清空；否则下次提问会把已删内容带进新会话
+  if (sessionId.value === s.id || currentIdOf(mode.value) === s.id) {
+    sessionId.value = null
+    setCurrentId(mode.value, null)
+    clearChat()
   }
 }
 let controller = null
@@ -623,9 +807,21 @@ function openCite(c) {
 }
 
 const sendingTip = computed(() => {
+  if (mode.value === 'agent') return stage.value === 'thinking' ? '智能体正在调用工具…' : '正在生成回答…'
   if (mode.value !== 'online') return '正在检索规范知识库…'
   if (!deepThink.value) return '正在生成回答…'
   return stage.value === 'thinking' ? 'AI 正在深度推理…' : '正在生成回答…'
+})
+
+// 是否已有流式回答气泡在画布上（有则不再显示底部打字点占位）
+const hasStreamingBot = computed(() =>
+  messages.value.some((m) => m.role !== 'user' && m.streaming)
+)
+
+// 会话标题：画布上第一句用户提问（展示在对话区顶部）
+const sessionTitle = computed(() => {
+  const u = messages.value.find((m) => m.role === 'user')
+  return u ? u.text : ''
 })
 
 const healthTag = computed(() => {
@@ -637,41 +833,32 @@ const healthTag = computed(() => {
 function confText(c) {
   return ({ high: '高', medium: '中', low: '低' })[c] || '低'
 }
-function confTag(c) {
-  return ({ high: 'success', medium: 'warning', low: 'info' })[c] || 'info'
+// 后端返回毫秒，界面统一按秒展示（12993 ms → 13.0 s）
+function formatMs(ms) {
+  const n = Number(ms)
+  if (!Number.isFinite(n)) return '—'
+  return `${(n / 1000).toFixed(1)} s`
 }
 
 function pushWelcome() {
-  const offlineText =
-    '您好，我是「施工规范问答助手」。\n' +
-    '我可以基于本地规范知识库（煤矿安全规程、防治水细则、爆破作业规程等）为您检索相关条文，' +
-    '并给出【条文原文 + 出处（规程名 + 条号）】，全程离线运行，无需联网。\n\n' +
-    '试试点击右侧常用问题，或直接输入您的疑问。'
-  const onlineText =
-    '您好，我是「施工规范问答助手」AI 在线模式，您可以叫我小黄帽子。\n' +
-    '我基于 Qwen3.8-Max 大模型运行，具备深度推理能力，会先展示思考过程，再给出回答，' +
-    '并尽可能引用《煤矿安全规程》《建筑施工安全检查标准》等规范名称与条号。\n\n' +
-    '复杂的安全技术问题尽管问我，我会给出"现场应该怎么做"的实操建议。'
+  // RAG 与 Agent 已整合为一条链路：RAG 是智能体自主调用的工具之一
+  const text =
+    '您好，我是「智矿云」AI 智能体，您可以叫我小黄帽子。\n' +
+    '我会根据问题自主决定调用哪些工具、调用几轮——\n' +
+    '· 知识库检索（RAG）—— 查内置规范条文与上传资料，回答附真实条号出处\n' +
+    '· 业务数据查询 —— 查实时报警、监测指标、产量计划、井下人员\n' +
+    '· 安全态势综述 —— 汇总报警分级、距严重报警天数、关键指标与产量完成率\n' +
+    '· 天气查询 —— 判断户外作业条件\n\n' +
+    '像「当前瓦斯报警该按哪条规程处置」这类组合问题，我会先查业务数据、再检索规程条文，多步推理后综合作答。'
   messages.value = [
     {
       role: 'assistant',
-      text: mode.value === 'online' ? onlineText : offlineText,
+      text,
       citations: [],
       confidence: null,
       mode: mode.value,
     },
   ]
-}
-
-function onModeChange() {
-  if (streaming.value) stopGenerate()
-  sending.value = false
-  // 切换到该模式已保存的对话，没有才显示欢迎语
-  const saved = loadMessages(mode.value)
-  messages.value = saved || []
-  if (!saved) pushWelcome()
-  scrollToBottom(true)
-  if (mode.value === 'online') loadHealth()
 }
 
 function deleteMessage(i) {
@@ -732,24 +919,49 @@ function buildHistory() {
     .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }))
 }
 
+// 会话历史列表 currentSessions 定义见存储层（upsertSession 附近）
+
+// 新建对话：清空当前画布并重放欢迎语（旧会话保留在历史里，下次提问开启新会话）
+function newChat() {
+  if (streaming.value) {
+    ElMessage.warning('正在生成回答，请先停止或等待完成')
+    return
+  }
+  clearChat()
+  sessionId.value = null
+  setCurrentId(mode.value, null) // 下一次提问才开启新会话
+}
+
+// 跳转知识库文档列表页
+function goDocs() {
+  router.push('/agent-docs')
+}
+
 async function submit(question) {
   const q = (question || '').trim()
   if (!q || sending.value) return
+  // 记住发起时的画布与引擎：中途切桶，最终结果仍写回原桶
+  const runArr = messages.value
+  const runMode0 = mode.value
+  // 刷新后 sessionId 会丢，这里从持久化的「当前会话」接回来：
+  // 本次提问仍追加到同一条历史，而不是又新建一条
+  if (sessionId.value == null) {
+    sessionId.value = validSessionId(runMode0, currentIdOf(runMode0)) || Date.now()
+  }
+  setCurrentId(runMode0, sessionId.value)
   input.value = ''
   messages.value.push({ role: 'user', text: q, citations: [], mode: mode.value })
   sending.value = true
   autoScroll.value = true
   scrollToBottom(true)
 
-  if (mode.value === 'online') {
-    await submitOnline(q)
-  } else {
-    await submitOffline(q)
-  }
+  // 统一链路：固定走 Agent（RAG 知识检索是它自主调用的工具之一）。
+  // 模型服务不可用时由 submitAgent 内部自动降级为本地混合检索，无需手选引擎。
+  await submitAgent(q)
 
   sending.value = false
   streaming.value = false
-  saveMessages()
+  saveMessages(runArr, runMode0)
   scrollToBottom()
 }
 
@@ -772,10 +984,15 @@ async function submitOffline(q) {
       mode: 'offline',
       used_vector: !!d.used_vector,
     })
-    loadHistory()
   } catch (err) {
-    bot.streaming = false
-    bot.text = '抱歉，问答服务暂时不可用，请稍后重试。'
+    // 降级兜底失败时也要给出可见气泡（此处没有 bot 变量，原实现会抛 ReferenceError）
+    messages.value.push({
+      role: 'assistant',
+      text: '抱歉，本地检索服务暂时不可用，请稍后重试。',
+      citations: [],
+      mode: 'offline',
+      used_vector: false,
+    })
     ElMessage.error('问答请求失败，请稍后重试')
   }
 }
@@ -802,7 +1019,7 @@ async function submitOnline(q) {
   messages.value.push(bot)
 
   controller = new AbortController()
-  streaming.value = true
+  beginRun({ controller, arr: messages.value, bot, mode: mode.value, sessionId: sessionId.value })
   stage.value = useThink ? 'thinking' : 'answer'
   let gotError = false
 
@@ -898,7 +1115,180 @@ async function submitOnline(q) {
     await waitTypeDone()
     bot.streaming = false
     controller = null
-    if (!gotError) loadHistory()
+    endRun()
+  }
+}
+
+// 智能体工具名称（三个工具都要有中文名，否则天气会被误标成业务查询）
+function toolName(name) {
+  if (name === 'knowledge_search') return '知识库检索'
+  if (name === 'weather_query') return '天气查询'
+  if (name === 'business_query') return '业务数据查询'
+  if (name === 'safety_summary') return '安全态势综述'
+  return name || '工具调用'
+}
+
+// 智能体工具调用的参数摘要（展示在工具标签后）
+function toolArgsText(t) {
+  const a = t.args || {}
+  if (t.name === 'knowledge_search') return a.question ? `“${a.question}”` : ''
+  const parts = []
+  if (a.entity) parts.push(String(a.entity))
+  if (a.city) parts.push(String(a.city))
+  if (a.zone) parts.push(`区域:${a.zone}`)
+  return parts.join(' · ')
+}
+
+async function submitAgent(q) {
+  const token = localStorage.getItem('zk_access_token') || ''
+  const bot = reactive({
+    role: 'assistant',
+    text: '',
+    // 思考模式开启时先建空串，保证「推理轨迹」框一定出现；关闭时置 null 不渲染
+    thinking: deepThink.value ? '' : null,
+    thinkingExpanded: true,
+    thinkingElapsed: 0,
+    startedAt: Date.now(),
+    tools: [], // 工具调用步骤：[{round, name, args}]
+    citations: [],
+    confidence: null,
+    mode: 'agent',
+    streaming: true,
+    stage: 'thinking',
+    deepThink: deepThink.value,
+    elapsed_ms: 0, // 生成与逐字输出期间实时计时，全部渲染完后定格为端到端耗时
+    costFinal: false, // 打字机播完置 true：文案切回「回答耗时」且不再计时
+  })
+  messages.value.push(bot)
+
+  // 实时耗时：每 100ms 刷新，从发问一直计到正文最后一个字渲染完毕。
+  // 打字机是队列逐字播放，SSE 的 done 只代表后端生成完毕、文字还没播完，
+  // 所以不能在 done 时停表，否则会变成「先计时、后输出」。
+  // 只有 finally 里 waitTypeDone() 播完队列后才清除定时器并定格。
+  const t0 = bot.startedAt
+  const costTimer = setInterval(() => {
+    if (!bot.streaming) return
+    const elapsed = Date.now() - t0
+    bot.elapsed_ms = elapsed
+    // 思考阶段的「耗时 X.X s」也跟着实时走，进入正文输出后自然定格
+    if (bot.stage === 'thinking') bot.thinkingElapsed = elapsed / 1000
+  }, 100)
+
+  controller = new AbortController()
+  beginRun({ controller, arr: messages.value, bot, mode: mode.value, sessionId: sessionId.value })
+  stage.value = 'thinking'
+  let gotError = false
+  let needFallback = false // 模型服务不可用：自动降级本地混合检索（RAG 兜底）
+
+  try {
+    const res = await fetch('/api/v1/agent/ask-agent', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        question: q,
+        history: buildHistory(),
+        mode: deepThink.value ? 'thinking' : 'quick',
+      }),
+      signal: controller.signal,
+    })
+
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const parts = buffer.split('\n\n')
+      buffer = parts.pop() || ''
+      for (const part of parts) {
+        const line = part.trim()
+        if (!line.startsWith('data:')) continue
+        const payload = line.slice(5).trim()
+        if (payload === '[DONE]') continue
+        let evt
+        try {
+          evt = JSON.parse(payload)
+        } catch (e) {
+          continue
+        }
+        // 推理轨迹耗时实时跳动（每个 SSE 事件刷新一次）
+        if (deepThink.value && bot.startedAt) {
+          bot.thinkingElapsed = (Date.now() - bot.startedAt) / 1000
+        }
+        if (evt.type === 'tool') {
+          // 模型发起了工具调用：展示步骤，阶段保持在"调用工具"
+          bot.tools.push({ round: evt.round, name: evt.name, args: evt.args || {} })
+        } else if (evt.type === 'think' || evt.type === 'tool_result') {
+          // 思考模式：追加模型的决策说明 / 工具返回结果摘要
+          if (deepThink.value) {
+            if (bot.thinking === null) bot.thinking = ''
+            bot.thinking += evt.content || ''
+          }
+        } else if (evt.type === 'thinking') {
+          // 模型自带的思维链（若服务商返回 reasoning_content）
+          if (deepThink.value) {
+            if (bot.thinking === null) bot.thinking = ''
+            bot.stage = 'thinking'
+            bot.thinking += evt.content || ''
+          }
+        } else if (evt.type === 'answer') {
+          stage.value = 'answer'
+          bot.stage = 'answer'
+          enqueueType(bot, 'text', evt.content || '')
+        } else if (evt.type === 'done') {
+          // 智能体是工具调用，不产生 RAG 的"匹配度"，只记工具轮次与引用。
+          // 耗时不在这里定格：打字机还在逐字输出，计时须与流式输出同步继续。
+          bot.tool_rounds = evt.tool_rounds
+          bot.tool_calls = evt.tool_calls
+          if (evt.citations && evt.citations.length) bot.citations = evt.citations
+        } else if (evt.type === 'error') {
+          gotError = true
+          stopTypeQueue()
+          const emsg = evt.message || 'AI 智能体推理失败'
+          // 未配置模型服务商时，不把报错抛给用户：改为本地 RAG 检索兜底
+          if (emsg.includes('未配置模型服务商') || emsg.includes('模型服务商')) {
+            needFallback = true
+          } else {
+            ElMessage.error(emsg)
+            if (!bot.text) bot.text = `抱歉，${emsg}。`
+          }
+        }
+      }
+    }
+  } catch (err) {
+    stopTypeQueue()
+    if (err.name !== 'AbortError') {
+      gotError = true
+      ElMessage.error('AI 智能体问答失败，请检查网络或模型配置')
+      if (!bot.text) bot.text = '抱歉，AI 智能体问答失败，请检查网络或模型配置。'
+    } else {
+      bot.text = bot.text ? `${bot.text}\n\n（已停止生成）` : '（已停止生成）'
+    }
+  } finally {
+    // 先等打字机把队列里的文字全部渲染完，这期间计时器仍在跑（边输出边计时）；
+    // 最后一个字出现后才停表，并把文案切为「回答耗时」。
+    await waitTypeDone()
+    bot.elapsed_ms = Date.now() - t0
+    clearInterval(costTimer)
+    bot.costFinal = true
+    bot.streaming = false
+    controller = null
+    endRun()
+  }
+
+  // 降级：移除这条未完成的 Agent 气泡，改用本地混合检索（RAG）作答，
+  // 仍是同一条链路、同一段会话，不新增引擎概念。
+  if (needFallback) {
+    const idx = messages.value.indexOf(bot)
+    if (idx >= 0) messages.value.splice(idx, 1)
+    await submitOffline(q)
   }
 }
 
@@ -911,14 +1301,14 @@ function stopGenerate() {
   stopTypeQueue()
   const last = messages.value[messages.value.length - 1]
   if (last && last.streaming) last.streaming = false
-  streaming.value = false
+  endRun() // 用户主动停止：解除后台运行登记
   saveMessages()
 }
 
 function clearChat() {
   if (streaming.value) stopGenerate()
   try {
-    localStorage.removeItem(storeKeyOf(mode.value))
+    localStorage.removeItem(storeKeyOf(bucketOf(mode.value)))
   } catch (err) {
     // 忽略
   }
@@ -943,21 +1333,17 @@ async function loadHealth() {
     const res = await agentHealthCheck()
     modelInfo.value = res.data || {}
     healthStatus.value = res.data?.status || 'error'
+    // 统一链路：模型可用走 Agent 工具调用，不可用自动降级本地混合检索
+    aiAvailable.value = healthStatus.value === 'ok'
   } catch (err) {
     healthStatus.value = 'error'
+    aiAvailable.value = false
   } finally {
     healthLoading.value = false
   }
 }
 
-async function loadHistory() {
-  try {
-    const res = await agentHistory({ limit: 8 })
-    historyList.value = res.data?.list || []
-  } catch (err) {
-    // 忽略
-  }
-}
+// 逐条问答历史已改为"按会话分组"（localStorage，见 upsertSession）
 
 async function loadVectorStatus() {
   try {
@@ -1080,19 +1466,35 @@ async function delDoc(d) {
 // 独立检索（R-04）已迁移至 /agent-search 页面（views/AgentSearch.vue）
 
 onBeforeUnmount(() => {
-  if (controller) controller.abort()
+  // 不 abort：切到别的页面时 SSE 继续在后台跑，回答不会变成「（已停止生成）」。
+  // 只把当前进度落盘，防止页面刷新导致已生成内容丢失。
+  if (liveRun.active) saveMessages()
 })
 
 onMounted(() => {
-  // 恢复上次对话；没有记录才显示欢迎语
-  const saved = loadMessages(mode.value)
-  messages.value = saved || []
-  if (!saved) pushWelcome()
-  scrollToBottom(true)
+  if (liveRun.active) {
+    // 后台仍在生成：把原画布直接接回来，继续看逐字输出
+    mode.value = liveRun.mode || 'agent'
+    sessionId.value = liveRun.sessionId ?? validSessionId(mode.value, currentIdOf(mode.value))
+    if (sessionId.value != null) setCurrentId(liveRun.mode, sessionId.value)
+    messages.value = liveRun.arr
+    controller = liveRun.controller
+    stage.value = liveRun.bot?.stage || 'answer'
+    scrollToBottom(true)
+    ElMessage.info('回答仍在后台生成，已为你接回')
+  } else {
+    // 统一链路：恢复上次对话；没有记录才显示欢迎语
+    const saved = loadMessages(mode.value)
+    messages.value = saved || []
+    if (!saved) pushWelcome()
+    // 关键：刷新后把「当前会话」也接回来，继续聊时不会再多出一条历史
+    sessionId.value = validSessionId(mode.value, currentIdOf(mode.value))
+    scrollToBottom(true)
+  }
   loadSide()
-  loadHistory()
+  loadDocs() // 预载资料列表：输入区提示、知识库概览、资料管理弹窗都要用
   loadVectorStatus()
-  loadDocs()
+  loadHealth() // 探测模型可用性，决定是否需要降级本地检索
 })
 </script>
 
@@ -1100,26 +1502,15 @@ onMounted(() => {
 .agent-page {
   padding: 16px;
 }
-.page-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 20px;
-  font-weight: 600;
-  margin-bottom: 16px;
-  color: #1d2129;
-}
-.mode-switch {
-  margin-left: auto;
-}
+/* 快速回答 / 思考模式开关：放在输入区底栏左侧 */
 .think-switch {
-  margin-left: 10px;
   flex: 0 0 auto;
+  margin-right: 10px;
 }
 .agent-body {
   display: flex;
   gap: 16px;
-  align-items: flex-start;
+  align-items: stretch; /* 右栏与聊天卡等高：会话历史弹性填满，知识库概览贴底 */
 }
 .chat-card {
   flex: 1;
@@ -1148,7 +1539,7 @@ onMounted(() => {
 }
 .rag-upload-icon {
   font-size: 42px;
-  color: #1677ff;
+  color: #6b7280;
   margin-bottom: 6px;
 }
 .rag-tip {
@@ -1217,7 +1608,7 @@ onMounted(() => {
   border-bottom: none;
 }
 .art-item:hover {
-  background: var(--el-fill-color-light, #f7f8fa);
+  background: var(--el-fill-color-light, #f7f8f9);
 }
 .art-head {
   display: flex;
@@ -1228,7 +1619,7 @@ onMounted(() => {
 .art-no {
   flex: 0 0 auto;
   font-size: 12px;
-  color: #1677ff;
+  color: #6b7280;
   background: #eaf2ff;
   border-radius: 3px;
   padding: 1px 6px;
@@ -1259,6 +1650,11 @@ onMounted(() => {
 }
 .doc-upload {
   margin-bottom: 8px;
+}
+.doc-fold {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
 }
 .doc-item {
   padding: 8px 0;
@@ -1313,6 +1709,137 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  /* 与左侧聊天卡等高（页面顶部 76 + 内边距 16 + 底部留白 11 = 103）。
+     高度确定后会话列表才会真正「超出内部滚动」，不会被条数撑破整页。 */
+  height: calc(100vh - 103px);
+  min-height: 430px;
+}
+/* 会话历史主卡：占满右栏剩余高度，知识库概览与底部说明始终贴在下方 */
+.hist-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hist-card :deep(.el-card__header) {
+  padding: 12px 16px 10px;
+  flex: 0 0 auto;
+}
+.hist-card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.hist-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--zk-text, #1f2430);
+}
+.hist-sub { font-size: 12px; margin-top: 4px; }
+/* 列表至少 5 条高（每条 53px），视口富余时自动长高填满右栏；
+   条目超出可视高度时列表内部滚动，知识库概览不会被挤走。 */
+.hist-list {
+  flex: 1;
+  min-height: 265px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+.hist-list :deep(.el-empty) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0;
+}
+.hist-list::-webkit-scrollbar { width: 6px; }
+.hist-list::-webkit-scrollbar-thumb {
+  background: #d8dce3;
+  border-radius: 3px;
+}
+.hist-list::-webkit-scrollbar-thumb:hover { background: #b8bfc9; }
+/* 屏幕较矮时至少保留 4 条，保证「知识库概览」仍在视野内 */
+@media (max-height: 760px) {
+  .hist-list { min-height: 212px; }
+}
+.hist-item {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 53px;
+  padding: 9px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.hist-item:hover { background: #f5f5f7; }
+.hist-item.current { background: #e9f1f8; box-shadow: inset 0 0 0 1px #c9dcec; }
+.hist-item.current .history-q { color: #1d2129; font-weight: 600; }
+.hist-ico { color: #b0b4bb; margin-top: 2px; flex: none; }
+.hist-meta { flex: 1; min-width: 0; }
+.hist-item .history-q {
+  font-size: 13px;
+  color: var(--zk-text, #1f2430);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hist-item:hover .history-q { color: #285c88; }
+.history-time { font-size: 11px; margin-top: 2px; }
+.hist-del {
+  color: #c4c9d4;
+  margin-top: 2px;
+  opacity: 0;
+  transition: opacity .15s;
+  flex: none;
+}
+.hist-item:hover .hist-del { opacity: 1; }
+.hist-del:hover { color: #ef4444; }
+/* 知识库概览卡与底部说明固定高度，剩余空间全给会话历史 */
+.kb-card, .side-foot { flex: 0 0 auto; }
+.kb-card :deep(.el-card__header) { padding: 12px 16px; }
+.kb-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fafafa;
+  border: 1px solid #ebedf0;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.kb-doc-ico {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: #e9f1f8;
+  color: #285c88;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.kb-doc-num { font-size: 15px; font-weight: 700; color: #1d2129; }
+.kb-doc-sub { font-size: 12px; }
+/* 右栏底部说明 */
+.side-foot {
+  font-size: 11.5px;
+  padding: 0 4px;
+}
+.new-chat-btn {
+  width: 100%;
+  margin-top: 10px;
+  border-radius: 10px;
 }
 /* 可折叠卡片 */
 .side-card {
@@ -1333,7 +1860,7 @@ onMounted(() => {
   cursor: pointer;
   user-select: none;
   background: linear-gradient(180deg, #fbfcfe, #f7f9fc);
-  border-bottom: 1px solid #f0f2f7;
+  border-bottom: 1px solid #f0f0f2;
 }
 .side-card-body {
   padding: 14px 16px;
@@ -1346,6 +1873,11 @@ onMounted(() => {
   font-size: 14px;
   color: #1d2129;
 }
+.hist-mode-tag {
+  margin-left: 2px;
+  transform: scale(0.92);
+  transform-origin: left center;
+}
 .head-ico {
   width: 26px;
   height: 26px;
@@ -1357,7 +1889,7 @@ onMounted(() => {
   font-size: 14px;
   flex-shrink: 0;
 }
-.ico-blue { background: linear-gradient(135deg, #409eff, #1677ff); }
+.ico-blue { background: linear-gradient(135deg, #2f6b9d, #285c88); }
 .ico-green { background: linear-gradient(135deg, #34d399, #10b981); }
 .ico-cyan { background: linear-gradient(135deg, #22d3ee, #0891b2); }
 .ico-purple { background: linear-gradient(135deg, #a78bfa, #7c3aed); }
@@ -1416,21 +1948,70 @@ onMounted(() => {
   font-size: 14px;
 }
 .msg-user .bubble {
-  background: #1677ff;
-  color: #fff;
+  background: #f2f3f5;
+  color: #1d2129;
+  border: 1px solid #e8eaed;
 }
 .bubble-text {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* 工具调用步骤（智能体模式） */
+.tool-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.tool-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: #eef4fa;
+  border-left: 3px solid #9dc0de;
+  border-radius: 4px;
+}
+.tool-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border: 1px solid #c9dcec;
+  border-radius: 4px;
+  background: #fff;
+  color: #27587f;
+  font-size: 12px;
+  line-height: 20px;
+}
+.tool-ico {
+  font-size: 12px;
+}
+.tool-args {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 思考过程 */
 .thinking-box {
-  background: #fffbe6;
-  border-left: 3px solid #ffe58f;
+  background: #eef4fa;
+  border-left: 3px solid #9dc0de;
   border-radius: 6px;
   padding: 8px 10px;
   margin-bottom: 10px;
-  color: #ad6800;
+  color: #27587f;
+}
+.thinking-cost {
+  padding: 1px 8px;
+  border: 1px solid #c9dcec;
+  border-radius: 4px;
+  background: #fff;
+  color: #5b87ae;
+  font-size: 12px;
+  font-weight: 400;
 }
 .thinking-head {
   display: flex;
@@ -1445,12 +2026,12 @@ onMounted(() => {
   font-size: 12px;
 }
 .thinking-title {
-  color: #ad6800;
+  color: #27587f;
 }
 .thinking-toggle {
   margin-left: auto;
   font-size: 12px;
-  color: #d48806;
+  color: #5b87ae;
   font-weight: 400;
 }
 .thinking-content {
@@ -1459,7 +2040,7 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.7;
   margin-top: 6px;
-  color: #874d00;
+  color: #3c5871;
 }
 /* 流式光标 */
 .cursor {
@@ -1517,7 +2098,7 @@ onMounted(() => {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #1677ff;
+  color: #6b7280;
   margin-bottom: 8px;
 }
 /* 引用来源：链接形式 */
@@ -1574,6 +2155,10 @@ onMounted(() => {
 .save-tip {
   margin-right: auto;
 }
+/* 实时计时的秒数用等宽数字，跳动时不左右抖动 */
+.elapsed-text, .thinking-cost {
+  font-variant-numeric: tabular-nums;
+}
 .msg-del {
   opacity: 0;
   transition: opacity .2s;
@@ -1605,7 +2190,7 @@ onMounted(() => {
   margin-bottom: 10px;
 }
 .kb-total b {
-  color: #1677ff;
+  color: #6b7280;
   font-size: 18px;
 }
 .kb-cats {
@@ -1625,7 +2210,7 @@ onMounted(() => {
   transition: all .2s;
 }
 .kb-cat:hover {
-  color: #1677ff;
+  color: #6b7280;
   border-color: #91caff;
   background: #f0f7ff;
   transform: translateY(-1px);
@@ -1643,7 +2228,7 @@ onMounted(() => {
 }
 .hot-item:hover {
   background: #f0f7ff;
-  color: #1677ff;
+  color: #6b7280;
 }
 .history-item {
   padding: 8px 6px;
@@ -1664,36 +2249,6 @@ onMounted(() => {
 }
 
 /* ===== 视觉美化 ===== */
-/* 页头 */
-.agent-title {
-  align-items: center;
-  padding: 10px 14px;
-  margin-bottom: 14px;
-  background: linear-gradient(90deg, #eff6ff 0%, #ffffff 65%);
-  border: 1px solid #e5e6eb;
-  border-radius: 12px;
-  box-shadow: 0 2px 10px rgba(29, 33, 41, .04);
-}
-.agent-title .title-ico {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #409eff, #1677ff);
-  color: #fff;
-  font-size: 18px;
-  box-shadow: 0 3px 8px rgba(22, 119, 255, .28);
-}
-.agent-title .title-text {
-  font-size: 19px;
-  font-weight: 700;
-  letter-spacing: .5px;
-}
-.mode-switch {
-  margin-left: auto;
-}
 /* 侧栏工具条 */
 .side-tools {
   display: flex;
@@ -1725,36 +2280,108 @@ onMounted(() => {
   border-top-left-radius: 4px;
 }
 .msg-user .bubble {
-  background: linear-gradient(135deg, #2b8cff, #1677ff);
+  background: #f2f3f5;
   border-top-right-radius: 4px;
-  box-shadow: 0 3px 10px rgba(22, 119, 255, .25);
+  box-shadow: none;
+}
+.msg-avatar.avatar-user {
+  background: linear-gradient(135deg, #2f6b9d, #285c88);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+.msg-avatar.avatar-bot {
+  background: #e9f1f8;
+  color: #285c88;
+  border: 1px solid #c9dcec;
+  flex: none;
 }
 /* 引用链接 */
 .cite-link {
   font-weight: 500;
 }
-/* 输入区 */
-.input-area {
-  border-top: 1px dashed #e5e6eb;
-  padding: 14px 2px 0;
+/* 输入区：圆角容器风格 */
+.composer {
+  border: 1px solid #e5e6eb;
+  border-radius: 14px;
+  padding: 10px 12px 8px;
+  background: #fff;
+  transition: border-color .2s, box-shadow .2s;
 }
-.input-area :deep(.el-textarea__inner) {
-  border-radius: 10px;
-  transition: box-shadow .2s, border-color .2s;
+.composer:focus-within {
+  border-color: #b9bdc4;
+  box-shadow: 0 0 0 3px rgba(107, 114, 128, .10);
 }
-.input-area :deep(.el-textarea__inner:focus) {
-  border-color: #409eff;
-  box-shadow: 0 0 0 3px rgba(22, 119, 255, .12);
+.composer :deep(.el-textarea__inner) {
+  border: none;
+  box-shadow: none;
+  padding: 4px 2px;
+  font-size: 14px;
 }
-.input-actions :deep(.el-button) {
-  border-radius: 8px;
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.composer-btns {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.send-btn {
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 50%;
+  background: #e9f1f8;
+  color: #285c88;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .15s, color .15s;
+}
+.send-btn:hover:not(:disabled) { background: #2f6b9d; color: #fff; }
+.send-btn:disabled { opacity: .5; cursor: not-allowed; }
+.composer-below {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 4px 0;
+  font-size: 12px;
+}
+.newchat-link { color: #4e5969; }
+/* 会话标题 + 资料 chips */
+.session-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px 10px;
+  border-bottom: 1px dashed #e5e6eb;
+  margin-bottom: 12px;
+}
+.session-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #1d2129;
+  line-height: 1.4;
+}
+.session-saved { font-size: 12px; white-space: nowrap; margin-top: 4px; }
+/* 助手名称标签 */
+.bot-name {
+  font-size: 12px;
+  color: #86909c;
+  margin: 0 0 4px 2px;
 }
 /* 侧栏条目卡片化 */
 .hot-item {
   border: 1px solid transparent;
 }
 .hot-item:hover {
-  border-color: #bae0ff;
+  border-color: #e2e4e8;
 }
 .history-item {
   border-radius: 8px;
@@ -1765,7 +2392,7 @@ onMounted(() => {
   background: #f5f9ff;
 }
 .doc-item {
-  background: #fafbfc;
+  background: #fafafa;
   border: 1px solid #eef0f3;
   border-radius: 8px;
   padding: 10px;
@@ -1773,7 +2400,7 @@ onMounted(() => {
   transition: all .2s;
 }
 .doc-item:hover {
-  border-color: #bae0ff;
+  border-color: #e2e4e8;
   background: #f8fbff;
 }
 .doc-name {
@@ -1805,7 +2432,9 @@ onMounted(() => {
 
 @media (max-width: 1100px) {
   .agent-body { flex-direction: column; }
-  .side-panel { width: 100%; }
+  .side-panel { width: 100%; height: auto; min-height: 0; }
+  .hist-card { flex: 0 0 auto; }
+  .hist-list { flex: 0 0 auto; height: 265px; min-height: 0; }
   .msg-box { height: 420px; }
 }
 </style>

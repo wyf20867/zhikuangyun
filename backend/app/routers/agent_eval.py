@@ -453,8 +453,8 @@ def _do_eval(db: Session, *, top_k: int, mode: str, with_answer: bool, case_ids=
 # --------------------------------------------------------------------------- #
 @router.get("/eval/cases")
 def eval_cases(db: Session = Depends(get_db), _=Depends(require_roles("admin"))):
-    """用例列表（数据库为准，新增的排在最前；示例用例在服务启动时播种一次，删空后不会自动回填）"""
-    cases = db.query(EvalCase).order_by(desc(EvalCase.id)).all()
+    """用例列表（数据库为准，按 id 升序=原始题序；示例用例在服务启动时播种一次，删空后不会自动回填）"""
+    cases = db.query(EvalCase).order_by(EvalCase.id).all()
     return ok({"cases": [_case_to_dict(c) for c in cases]})
 
 

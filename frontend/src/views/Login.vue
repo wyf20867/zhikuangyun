@@ -175,7 +175,7 @@ async function onSubmit() {
     160deg,
     rgba(13, 27, 42, .88) 0%,
     rgba(20, 60, 100, .72) 45%,
-    rgba(22, 119, 255, .45) 100%
+    rgba(107, 114, 128, .38) 100%
   );
 }
 .login-left-inner {
@@ -241,7 +241,7 @@ async function onSubmit() {
   font-size: 26px;
   font-weight: 700;
   text-align: center;
-  background: linear-gradient(135deg, #1677ff, #36cfc9);
+  background: linear-gradient(135deg, #6191b8, #a3d4bc);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -257,13 +257,13 @@ async function onSubmit() {
   font-size: 16px;
   letter-spacing: 4px;
   border: none;
-  background: linear-gradient(135deg, #2b8cff, #1677ff);
-  box-shadow: 0 6px 16px rgba(22, 119, 255, 0.3);
+  background: linear-gradient(135deg, #2f6b9d, #285c88);
+  box-shadow: 0 6px 16px rgba(75, 85, 99, 0.28);
   transition: transform 0.15s, box-shadow 0.2s;
 }
 .submit-btn:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 22px rgba(22, 119, 255, 0.38);
+  box-shadow: 0 10px 22px rgba(75, 85, 99, 0.34);
 }
 
 /* 测试账号 */

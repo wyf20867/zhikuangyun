@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     APP_PORT: int = 8000
     CORS_ORIGINS: str = "http://localhost:5173"
 
+    # LangSmith 运行可观察性（可选；为空时不追踪，不影响运行）
+    LANGSMITH_API_KEY: str = ""
+    LANGSMITH_PROJECT: str = "智矿云-Agent"
+
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
