@@ -39,6 +39,45 @@ async def lifespan(app: FastAPI):
                 )
     except Exception:  # noqa: BLE001
         pass
+
+    # 兼容旧库：t_spec_document 可能缺少 content_hash 列（用于导入查重）
+    try:
+        from sqlalchemy import inspect, text
+
+        inspector = inspect(engine)
+        cols = [c["name"] for c in inspector.get_columns("t_spec_document")]
+        if "content_hash" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE t_spec_document ADD COLUMN content_hash VARCHAR(64)")
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 预热检索语料快照：把条文/分块的文本、分词与向量矩阵提前装进内存，
+    # 避免服务启动后第一次检索要等 100ms 以上的构建；失败不影响启动。
+    try:
+        from app.core import search_cache
+        from app.database import SessionLocal
+
+        _db = SessionLocal()
+        try:
+            search_cache.get(_db)
+        finally:
+            _db.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 后台加载 embedding 模型（首次约 1~3 秒）：不阻塞启动，
+    # 但用户第一次提问就不用再等这一下。
+    try:
+        import threading
+
+        from app.core.embedding import get_model
+
+        threading.Thread(target=get_model, name="embed-warmup", daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
     yield
 
 

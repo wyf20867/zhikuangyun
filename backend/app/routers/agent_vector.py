@@ -6,17 +6,21 @@
 """
 import time
 
+import numpy as np
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core import search_cache
 from app.core.deps import get_current_user, require_roles
-from app.core.vector_store import reindex, reindex_chunks, search, search_chunks, status, to_citation
+from app.core.embedding import cosine_matrix, embed_query
+from app.core.text_score import score_tokens, tokens as _tokens
+from app.core.vector_store import reindex, reindex_chunks, status, to_citation
 from app.database import get_db
-from app.models.spec import SpecArticle, QaLog
+from app.models.spec import QaLog
 from app.models.spec_doc import SpecChunk, SpecDocument
 from app.models.spec_doc import SpecChunkVec
-from app.routers.agent import _build_answer, _score, _tokens  # 复用现有离线打分逻辑
+from app.routers.agent import _build_answer  # 复用现有离线回答组织逻辑
 from app.schemas.common import ok
 
 router = APIRouter(prefix="/agent", tags=["施工规范问答助手-向量检索"])
@@ -91,19 +95,24 @@ def hybrid_answer(
     """
     started = time.perf_counter()
     question = (question or "").strip()
+    q_lower = question.lower()
     q_tokens = _tokens(question)
 
-    articles = db.query(SpecArticle).all()
+    # 检索统一走语料快照：条文/片段文本与分词结果已预先生成，向量矩阵也是连续数组，
+    # 这里不再逐条读库、逐条反序列化；快照由数据库签名校验，内容变了会自动重建。
+    corpus = search_cache.get(db)
+    articles = corpus.articles
+    ready = corpus.ready
     used_vector = False
 
     # 1) 语义向量打分
     vec_scores: dict[int, float] = {}
     try:
-        if status(db)["ready"]:
-            for item in search(db, question, top_k=max(top_k * 4, 10)):
-                a = item["article"]
-                if item["score"] >= VEC_FLOOR:
-                    vec_scores[a.id] = item["score"]
+        if ready:
+            sims = cosine_matrix(embed_query(question), corpus.article_matrix)
+            for i in np.argsort(-sims)[: max(top_k * 4, 10)]:
+                if sims[i] >= VEC_FLOOR:
+                    vec_scores[corpus.article_vec_ids[i]] = float(sims[i])
             used_vector = bool(vec_scores)
     except Exception:  # noqa: BLE001  向量不可用时静默降级
         vec_scores = {}
@@ -113,7 +122,7 @@ def hybrid_answer(
     hits_map: dict[int, list] = {}
     coverage_map: dict[int, float] = {}
     for a in articles:
-        score, coverage, hits = _score(question, q_tokens, a)
+        score, coverage, hits = score_tokens(q_lower, q_tokens, a.kws, a.title_tokens, a.tokens)
         if score > 0:
             kw_raw[a.id] = score
             hits_map[a.id] = hits
@@ -145,15 +154,20 @@ def hybrid_answer(
     # 4) 已上传资料片段（语义召回，与条文并行，使上传资料也能被问答引用）
     chunk_citations = []
     try:
-        if status(db)["ready"]:
-            for item in search_chunks(db, question, top_k=3):
-                if item["score"] >= VEC_FLOOR:
-                    chunk_citations.append(to_citation({
-                        "kind": "chunk",
-                        "score": item["score"],
-                        "chunk": item["chunk"],
-                        "doc": item["doc"],
-                    }))
+        if ready and corpus.chunk_matrix.size:
+            sims = cosine_matrix(embed_query(question), corpus.chunk_matrix)
+            for i in np.argsort(-sims)[:3]:
+                if sims[i] < VEC_FLOOR:
+                    continue
+                c = corpus.chunk_by_id.get(corpus.chunk_vec_ids[i])
+                if c is None:
+                    continue
+                chunk_citations.append(to_citation({
+                    "kind": "chunk",
+                    "score": float(sims[i]),
+                    "chunk": c,
+                    "doc": corpus.docs.get(c.doc_id),
+                }))
     except Exception:  # noqa: BLE001  片段索引不可用时忽略
         chunk_citations = []
     if chunk_citations:

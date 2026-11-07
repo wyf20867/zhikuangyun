@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from app.core import search_cache
 from app.core.chunker import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from app.core.deps import require_roles
 from app.core.embedding import EMBED_MODEL_NAME
@@ -30,7 +31,7 @@ from app.core.vector_store import status as vec_status
 from app.database import get_db
 from app.models.eval_log import EvalRun, EvalReview, EvalCase
 from app.models.spec_doc import SpecDocument
-from app.routers.agent_doc import run_search
+from app.routers.agent_doc import run_search, run_search_multi
 from app.routers.agent_vector import hybrid_answer
 from app.schemas.common import ok
 
@@ -124,27 +125,44 @@ def _dataset_meta() -> dict:
 
 
 def _ensure_seeded(db: Session):
-    """首次访问时把 JSON 固定问题集播种进数据库；之后以数据库为准"""
-    try:
-        if db.query(EvalCase).count() > 0:
-            return
-    except Exception:  # noqa: BLE001
-        return
+    """把 JSON 固定问题集同步进数据库（启动时执行，可重复运行）
+
+    同步规则：
+    - 按问题文本匹配：JSON 有、库里没有 → 新增；
+    - 两边都有 → 以 JSON 为准校正题型与预期依据（问题集本身的维护入口是 JSON 文件），
+      但保留人工在页面上设置的「启用/停用」状态，避免重启后被重置；
+    - 库里有、JSON 没有 → 视为人工新增用例，原样保留；
+    - 仅在内容确有差异时提交，正常启动不会产生写操作。
+    """
     ds = _read_dataset_file()
     if not ds:
         return
+    try:
+        existing = {c.question: c for c in db.query(EvalCase).all()}
+    except Exception:  # noqa: BLE001
+        return
+
+    changed = 0
     for q in ds.get("questions", []):
         exp = q.get("expect", {})
-        db.add(EvalCase(
-            question=q["question"],
-            type=q.get("type", "direct"),
-            expect_spec=exp.get("spec"),
-            expect_article_no=exp.get("article_no"),
-            expected_basis=q.get("expected_basis", ""),
-            min_sources=1,
-            enabled=True,
-        ))
-    db.commit()
+        fields = {
+            "type": q.get("type", "direct"),
+            "expect_spec": exp.get("spec"),
+            "expect_article_no": exp.get("article_no"),
+            "expected_basis": q.get("expected_basis", ""),
+        }
+        case = existing.get(q["question"])
+        if case is None:
+            db.add(EvalCase(question=q["question"], min_sources=1, enabled=True, **fields))
+            changed += 1
+        elif any(getattr(case, k) != v for k, v in fields.items()):
+            for k, v in fields.items():
+                setattr(case, k, v)
+            changed += 1
+
+    if changed:
+        db.commit()
+
 
 
 def _load_questions(db: Session, case_ids=None, only_enabled=False) -> list[dict]:
@@ -318,8 +336,19 @@ def _eval_rules(q: dict, main_cands, hy, recall_ids, with_answer) -> dict:
     return r
 
 
-def _eval_one(db: Session, q: dict, top_k: int, mode: str, with_answer: bool) -> dict:
-    """单题评估：三种模式检索判定 +（可选）离线混合问答归因 + 11 条机器规则，/eval/run 与 /eval/step 共用"""
+def _eval_one(
+    db: Session,
+    q: dict,
+    top_k: int,
+    mode: str,
+    with_answer: bool,
+    corpus=None,
+) -> dict:
+    """单题评估：三种模式检索判定 +（可选）离线混合问答归因 + 11 条机器规则，/eval/run 与 /eval/step 共用
+
+    corpus 传入语料快照可复用上一题已建好的快照；三种模式共用同一次候选构建，
+    把历史实现里「每题 3 遍全量检索」压成 1 遍（评估耗时的大头就在这里）。
+    """
     started = time.perf_counter()
     oos = _is_oos(q)
     ms = q["expect"].get("min_sources", 1)
@@ -356,8 +385,11 @@ def _eval_one(db: Session, q: dict, top_k: int, mode: str, with_answer: bool) ->
             row["n_cites"] = len(cites)
             recall_ids = hy.get("recall_ids", [])
     else:
+        multi = run_search_multi(
+            db, q["question"], top_k=top_k, modes=tuple(MODE_DESC), corpus=corpus
+        )
         for m in MODE_DESC:
-            cands = run_search(db, q["question"], top_k=top_k, mode=m)["candidates"]
+            cands = multi[m]["candidates"]
             row["mode_hits"][m] = sum(1 for c in cands if _matches(c, q["expect"])) >= ms
             if m == mode:
                 main_cands = cands
@@ -388,7 +420,11 @@ def _do_eval(db: Session, *, top_k: int, mode: str, with_answer: bool, case_ids=
         questions = _load_questions(db, case_ids=case_ids)
     else:
         questions = _load_questions(db, only_enabled=only_enabled)
-    rows = [_eval_one(db, q, top_k=top_k, mode=mode, with_answer=with_answer) for q in questions]
+    corpus = search_cache.get(db)  # 一次建快照，全部题目复用
+    rows = [
+        _eval_one(db, q, top_k=top_k, mode=mode, with_answer=with_answer, corpus=corpus)
+        for q in questions
+    ]
 
     # 参数对比：逐题已在三种模式下判定过，直接聚合
     compare = {

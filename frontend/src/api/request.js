@@ -51,6 +51,8 @@ service.interceptors.response.use(
   },
   (error) => {
     const status = error.response?.status
+    // silent=true 的请求（如批量上传）由调用方自行汇总提示，这里不再弹窗
+    const silent = error.config?.silent === true
     if (status === 401) {
       if (!isRedirecting) {
         isRedirecting = true
@@ -69,7 +71,7 @@ service.interceptors.response.use(
       } else {
         msg = error.response?.data?.detail || error.response?.data?.message || error.message
       }
-      showErrorOnce(msg || '网络异常')
+      if (!silent) showErrorOnce(msg || '网络异常')
     }
     return Promise.reject(error)
   },

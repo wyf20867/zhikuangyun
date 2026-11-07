@@ -7,6 +7,7 @@
 """
 import os
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -67,8 +68,19 @@ _BGE_QUERY_PREFIX = "为这个句子生成表示以用于检索相关段落："
 
 
 def embed_query(text: str) -> np.ndarray:
-    """查询向量：bge 检索加查询前缀，避免与文档向量错位导致召回下降"""
-    return embed_texts([_BGE_QUERY_PREFIX + (text or "")])[0]
+    """查询向量：bge 检索加查询前缀，避免与文档向量错位导致召回下降
+
+    同一句话在一次评估里会连问 4 遍（三种模式 + 混合问答），这里做进程内缓存，
+    重复问题直接复用向量；返回的数组设为只读，防止调用方意外改动缓存内容。
+    """
+    return _embed_query_cached(text or "")
+
+
+@lru_cache(maxsize=512)
+def _embed_query_cached(text: str) -> np.ndarray:
+    vec = embed_texts([_BGE_QUERY_PREFIX + text])[0]
+    vec.flags.writeable = False
+    return vec
 
 
 def cosine_matrix(query_vec: np.ndarray, matrix: np.ndarray) -> np.ndarray:

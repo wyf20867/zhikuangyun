@@ -302,7 +302,9 @@
         <el-upload
           v-if="auth.role === 'admin'"
           drag
+          multiple
           :http-request="doUpload"
+          :before-upload="beforeDocUpload"
           :show-file-list="false"
           accept=".txt,.md,.markdown,.pdf,.docx,.doc"
           class="rag-upload"
@@ -310,7 +312,7 @@
           <el-icon class="rag-upload-icon"><UploadFilled /></el-icon>
           <div class="el-upload__text">将资料拖到此处，或<em>点击选择文件</em></div>
           <template #tip>
-            <div class="el-upload__tip muted">导入后立即分块并建立向量索引</div>
+            <div class="el-upload__tip muted">支持多选批量导入，单文件不超过 20MB；同一文件重复上传会被拦截；导入后自动分块并建立向量索引</div>
           </template>
         </el-upload>
         <div v-else class="muted rag-tip">当前角色无导入权限（需管理员）</div>
@@ -1405,20 +1407,51 @@ function toggleArticle(a) {
   expandedArticle.value = expandedArticle.value === a.id ? null : a.id
 }
 
+// 上传前校验：体积超过 20MB 直接提示并取消上传（与后端 MAX_FILE_BYTES 保持一致）
+const MAX_FILE_MB = 20
+function beforeDocUpload(file) {
+  if (file.size > MAX_FILE_MB * 1024 * 1024) {
+    ElMessage.error(`文件超过 ${MAX_FILE_MB}MB 上限（当前 ${(file.size / 1024 / 1024).toFixed(1)}MB），请拆分或精简后上传`)
+    return false
+  }
+  return true
+}
+
+// 批量上传队列：多选的文件逐个串行处理，避免多个大文件并发解析/向量化把服务压垮
+const uploadQueue = []
 async function doUpload(opts) {
-  const fd = new FormData()
-  fd.append('file', opts.file)
+  uploadQueue.push(opts.file)
+  if (uploadLoading.value) return // 队列已在消费，交给当前循环处理
   uploadLoading.value = true
+  const okList = []
+  const dupList = []
+  const failList = []
   try {
-    const res = await agentDocUpload(fd)
-    ElMessage.success(res.data?.message || '资料已导入')
-    loadDocs()
-    loadVectorStatus()
-  } catch (err) {
-    ElMessage.error(err?.response?.data?.detail || '导入失败，请检查文件格式与大小')
+    while (uploadQueue.length) {
+      const f = uploadQueue.shift()
+      const fd = new FormData()
+      fd.append('file', f)
+      try {
+        await agentDocUpload(fd)
+        okList.push(f.name)
+      } catch (err) {
+        // 409：后端判定为重复导入（同一文件已存在）
+        const detail = err?.response?.data?.detail || err?.message || '未知错误'
+        if (err?.response?.status === 409) dupList.push(detail)
+        else failList.push(`${f.name}：${detail}`)
+      }
+    }
   } finally {
     uploadLoading.value = false
   }
+
+  if (okList.length) {
+    ElMessage.success(`已导入 ${okList.length} 个文件：${okList.join('、')}`)
+    loadDocs()
+    loadVectorStatus()
+  }
+  if (dupList.length) ElMessage.warning(dupList.length === 1 ? dupList[0] : `${dupList.length} 个文件重复已跳过：${dupList.join('；')}`)
+  if (failList.length) ElMessage.error(failList.length === 1 ? failList[0] : `${failList.length} 个文件导入失败：${failList.join('；')}`)
 }
 
 async function viewChunks(d) {

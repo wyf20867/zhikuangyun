@@ -13,7 +13,7 @@
     </div>
 
     <!-- 已入库文档卡片 -->
-    <el-card shadow="never">
+    <el-card shadow="never" class="docs-card">
       <template #header>
         <div class="list-head">
           <span class="list-title">已入库文档</span>
@@ -26,7 +26,13 @@
         </div>
       </template>
 
-      <el-table :data="docList" v-loading="loading" empty-text="暂无资料，点击右上角「导入文档」上传">
+      <el-table
+        :data="docList"
+        v-loading="loading"
+        height="100%"
+        class="docs-table"
+        empty-text="暂无资料，点击右上角「导入文档」上传"
+      >
         <el-table-column label="文档" min-width="240">
           <template #default="{ row }">
             <div class="doc-cell">
@@ -73,12 +79,14 @@
     <el-dialog v-model="uploadVisible" title="导入文档" width="520px" :close-on-click-modal="false">
       <div class="soft-alert">
         <el-icon><InfoFilled /></el-icon>
-        支持 .txt / .md / .markdown / .pdf / .docx / .doc，导入后自动分块并建立向量索引。
+        支持 .txt / .md / .markdown / .pdf / .docx / .doc，可多选批量导入，单文件不超过 20MB；同一文件重复上传会被拦截。
       </div>
       <el-upload
         v-if="auth.role === 'admin'"
         drag
+        multiple
         :http-request="doUpload"
+        :before-upload="beforeDocUpload"
         :show-file-list="false"
         accept=".txt,.md,.markdown,.pdf,.docx,.doc"
       >
@@ -203,17 +211,51 @@ function fmtTime(t) {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
+// 上传前校验：体积超过 20MB 直接提示并取消上传（与后端 MAX_FILE_BYTES 保持一致）
+const MAX_FILE_MB = 20
+function beforeDocUpload(file) {
+  if (file.size > MAX_FILE_MB * 1024 * 1024) {
+    ElMessage.error(`文件超过 ${MAX_FILE_MB}MB 上限（当前 ${(file.size / 1024 / 1024).toFixed(1)}MB），请拆分或精简后上传`)
+    return false
+  }
+  return true
+}
+
+// 批量上传队列：多选文件逐个串行处理，避免并发解析/向量化把服务压垮
+const uploadQueue = []
+const uploading = ref(false)
 async function doUpload(opt) {
-  const fd = new FormData()
-  fd.append('file', opt.file)
+  uploadQueue.push(opt.file)
+  if (uploading.value) return
+  uploading.value = true
+  const okList = []
+  const dupList = []
+  const failList = []
   try {
-    const res = await agentDocUpload(fd)
-    ElMessage.success(res.data?.message || '导入成功，已分块并建索引')
+    while (uploadQueue.length) {
+      const f = uploadQueue.shift()
+      const fd = new FormData()
+      fd.append('file', f)
+      try {
+        await agentDocUpload(fd)
+        okList.push(f.name)
+      } catch (err) {
+        const detail = err?.response?.data?.detail || err?.message || '未知错误'
+        if (err?.response?.status === 409) dupList.push(detail)
+        else failList.push(`${f.name}：${detail}`)
+      }
+    }
+  } finally {
+    uploading.value = false
+  }
+
+  if (okList.length) {
+    ElMessage.success(`已导入 ${okList.length} 个文件：${okList.join('、')}`)
     uploadVisible.value = false
     loadDocs()
-  } catch (err) {
-    // request.js 已统一弹错误
   }
+  if (dupList.length) ElMessage.warning(dupList.length === 1 ? dupList[0] : `${dupList.length} 个文件重复已跳过：${dupList.join('；')}`)
+  if (failList.length) ElMessage.error(failList.length === 1 ? failList[0] : `${failList.length} 个文件导入失败：${failList.join('；')}`)
 }
 
 async function preview(row) {
@@ -252,7 +294,30 @@ function del(row) {
 </script>
 
 <style scoped>
-.docs-page { max-width: 1200px; margin: 0 auto; }
+/* 页面整体锁定在视口高度内：页头与卡片头固定，表格在卡片内部滚动，不再把整页无限撑高 */
+.docs-page {
+  height: calc(100vh - 96px); /* 视口 - 顶栏 56px - 内容区上下 padding 40px */
+  display: flex;
+  flex-direction: column;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+.docs-page .page-head { flex: none; }
+.docs-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.docs-card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.docs-table { flex: 1; min-height: 0; }
 .list-head { display: flex; align-items: center; gap: 10px; }
 .list-title { font-size: 15px; font-weight: 600; }
 .list-refresh { margin-left: auto; }

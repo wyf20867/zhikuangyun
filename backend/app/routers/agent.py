@@ -1,5 +1,4 @@
 """施工规范问答助手：本地规范知识库检索（离线可用，不调用外部大模型）"""
-import re
 import time
 
 from fastapi import APIRouter, Depends, Query
@@ -8,64 +7,20 @@ from sqlalchemy import desc, func
 
 from app.database import get_db
 from app.core.deps import get_current_user
+# 词元切分与关键词打分已下沉到 core（供语料快照预分词复用），此处按原名转出，
+# 保持 `from app.routers.agent import _tokens, _score` 的既有调用方不变
+from app.core.text_score import (  # noqa: F401
+    STOP_CHARS,
+    STOP_TOKENS,
+    kw_list as _kw_list,
+    score as _score,
+    tokens as _tokens,
+)
 from app.models.spec import SpecArticle, QaLog
 from app.schemas.agent import AgentAskRequest
 from app.schemas.common import ok, fail
 
 router = APIRouter(prefix="/agent", tags=["施工规范问答助手"])
-
-# 通用词不参与打分，避免"必须""应当"等高频词干扰
-STOP_TOKENS = {
-    "必须", "应当", "严禁", "不得", "可以", "以及", "或者", "进行", "规定",
-    "要求", "哪些", "什么", "怎么", "如何", "多少", "是否", "需要", "作业",
-}
-STOP_CHARS = set("的了在是和与及或等什么怎么哪些是否多少我你他它这那")
-
-
-def _tokens(text: str) -> set[str]:
-    """中文按二字切分 + 英文/数字/百分号整体提取，生成检索词元"""
-    text = (text or "").lower()
-    tokens: set[str] = set()
-    for w in re.findall(r"[a-z0-9]+%?", text):
-        if len(w) >= 2:
-            tokens.add(w)
-    cjk = re.findall(r"[\u4e00-\u9fff]", text)
-    for i in range(len(cjk) - 1):
-        bg = cjk[i] + cjk[i + 1]
-        if bg not in STOP_TOKENS:
-            tokens.add(bg)
-    return tokens
-
-
-def _kw_list(keywords: str | None) -> list[str]:
-    return [k.strip().lower() for k in (keywords or "").split(",") if k.strip()]
-
-
-def _score(question: str, q_tokens: set[str], article: SpecArticle) -> tuple[float, float, list[str]]:
-    """返回 (得分, 覆盖率, 命中关键词)"""
-    q_lower = question.lower()
-    score = 0.0
-    hit_keywords: list[str] = []
-
-    # 1) 命中人工关键词：权重最高，关键词越长越具体
-    for kw in _kw_list(article.keywords):
-        if kw and kw in q_lower:
-            score += 6 + len(kw)
-            hit_keywords.append(kw)
-
-    # 2) 标题词元重合
-    title_tokens = _tokens(article.title)
-    matched_title = q_tokens & title_tokens
-    score += len(matched_title) * 4
-
-    # 3) 正文词元重合
-    content_tokens = _tokens(article.content)
-    matched_content = q_tokens & content_tokens
-    score += len(matched_content) * 1.5
-
-    matched = matched_title | matched_content
-    coverage = len(matched) / max(len(q_tokens), 1) if q_tokens else 0.0
-    return score, coverage, hit_keywords
 
 
 def _build_answer(scored: list) -> tuple[str, str]:

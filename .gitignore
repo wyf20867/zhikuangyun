@@ -31,6 +31,9 @@ dist/
 .vscode/
 *.swp
 
+# 本地工具会话数据（含对话记忆，不入库）
+.workbuddy/
+
 # 数据库（运行时数据，不进版本库）
 *.db
 backend/data/

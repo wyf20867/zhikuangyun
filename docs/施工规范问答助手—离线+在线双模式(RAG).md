@@ -142,7 +142,10 @@ data: [DONE]
 
 - 明确声明支持 `.txt` / `.md` / `.markdown`
 - 不支持的格式 → 400「不支持的文件格式」；空文件 → 400「文件内容为空」；
-  超过 2MB → 400；编码无法识别 → 400（依次尝试 utf-8 / gbk / utf-16）
+  超过 20MB → 400；编码无法识别 → 400（依次尝试 utf-8 / gbk / utf-16）
+- 正文字符数上限 200 万字 → 400
+- 重复导入校验：同一文件（内容 SHA-256 相同）已存在 → 409，提示首次导入时间与资料名；
+  早期无哈希的历史数据按「同名 + 同字数」兜底判定
 
 ### 分块（`app/core/chunker.py`，R-02）
 
@@ -193,24 +196,31 @@ data: [DONE]
 
 ## 评估问题集与跑分（R-09）
 
-- 固定问题集：`backend/eval/rag_eval_set.json`（6 题直接可答 + 2 题同义改写 + 2 题资料外）
+- 固定问题集：`backend/eval/rag_eval_set.json`（v2.0，21 题：6 题内置条文直接可答 + 2 题同义改写 + 2 题资料外 + 4 题上传要点摘录 + 7 题上传法规全文）
+- 问题集以 JSON 为维护入口：后端启动时自动与库表同步（新增缺失题、按 JSON 校正预期依据、保留人工启停状态）
 - 跑分脚本：`backend/eval_rag.py`（先启动后端，再执行 `python eval_rag.py`）
 - 统计三项指标：检索命中率、有依据回答比例、资料外问题处理情况
 - 同时输出 `hybrid / vector / keyword` 三种模式的参数对比
 - 报告输出到 `backend/eval/rag_eval_report.md`
 
-最近一次实测：检索命中率 100%（8/8）、有依据回答比例 100%（8/8）、
-资料外问题 2/2 明确说明资料不足且未伪造引用。
+最近一次实测（v2.0，21 题）：可回答题 19 题检索命中率 100%（19/19），
+资料外题 2 题均明确说明资料不足且未伪造引用。
+全套跑分耗时 **0.41s**（优化前 15.6s），逐题命中 / 有据 / 规则结论与优化前完全一致。
 
 ---
 
-## 向量层（`app/core/embedding.py` + `app/core/vector_store.py`）
+## 向量层（`app/core/embedding.py` + `app/core/vector_store.py` + `app/core/search_cache.py`）
 
 - 模型：`BAAI/bge-small-zh-v1.5`，512 维，约 90 MB（ONNX）
 - 缓存目录：**默认 `D:\zhikuangyun\.model_cache\fastembed`**，可用环境变量 `EMBED_CACHE_DIR` 覆盖
 - 向量存储：表 `t_spec_article_vec`（`article_id` / `model` / `dim` / `vec` BLOB），随主库 SQLite 存放
 - 建索引：`python build_vector_index.py`（首次会下载模型到缓存目录）
 - 融合打分：`0.55 × 语义余弦 + 0.45 × 归一化关键词分`；语义低于阈值 0.30 的条目不参与融合
+- **语料快照（`search_cache.py`）**：条文/分块的文本、分词结果与 `(N,512)` 连续向量矩阵常驻内存，
+  启动时预热；靠数据库签名（行数 / id 摘要 / 正文总字数）自动检测语料变化并重建，
+  向量写入后另有显式失效。单次检索 184ms → 7.8ms，是评估从 15.6s 降到 0.41s 的主要原因。
+- **一次检索多模式复用**：`run_search_multi` 只构建一次候选池，
+  `vector / keyword / hybrid` 各自重算加权与排序，评估不再一题跑三遍全量检索。
 
 ---
 

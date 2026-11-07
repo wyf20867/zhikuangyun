@@ -45,185 +45,164 @@
           <!-- 平面解剖图层：与坐标系 1:1 对应（viewBox 即 400x300 米） -->
           <svg class="mine-map" viewBox="0 0 400 300" aria-hidden="true">
             <defs>
-              <!-- 围岩 / 煤体纹理 -->
-              <pattern id="rock" width="18" height="18" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
-                <rect width="18" height="18" fill="#e9eff6" />
-                <line x1="0" y1="0" x2="0" y2="18" stroke="#dde6f0" stroke-width="1.4" />
+              <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse">
+                <path d="M25 0 L0 0 0 25" fill="none" stroke="#e9eef5" stroke-width=".5" />
               </pattern>
-              <pattern id="coal" width="7" height="7" patternTransform="rotate(-45)" patternUnits="userSpaceOnUse">
-                <rect width="7" height="7" fill="#cfe0f2" />
-                <line x1="0" y1="0" x2="0" y2="7" stroke="#b2c8e2" stroke-width="1" />
+              <pattern id="gridMajor" width="100" height="100" patternUnits="userSpaceOnUse">
+                <path d="M100 0 L0 0 0 100" fill="none" stroke="#dbe4ef" stroke-width=".9" />
               </pattern>
-              <!-- 巷道 / 硐室渐变 -->
-              <linearGradient id="gMain" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#4a6285" />
-                <stop offset="1" stop-color="#263d5a" />
-              </linearGradient>
-              <linearGradient id="gAir" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#48889b" />
-                <stop offset="1" stop-color="#28606f" />
-              </linearGradient>
-              <linearGradient id="gShaft" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#253344" />
-                <stop offset="1" stop-color="#141e2b" />
-              </linearGradient>
-              <radialGradient id="lampGlow">
-                <stop offset="0" stop-color="#ffd666" stop-opacity=".55" />
-                <stop offset="1" stop-color="#ffd666" stop-opacity="0" />
-              </radialGradient>
+              <pattern id="coalHatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width="8" height="8" fill="#f4f7fb" />
+                <line x1="0" y1="0" x2="0" y2="8" stroke="#e2e9f2" stroke-width=".8" />
+              </pattern>
+              <pattern id="sleeper" width="24" height="14" patternUnits="userSpaceOnUse">
+                <line x1="0" y1="0" x2="0" y2="14" stroke="#c8d2df" stroke-width=".8" />
+              </pattern>
+              <pattern id="support" width="14" height="10" patternUnits="userSpaceOnUse">
+                <line x1="1" y1="2" x2="1" y2="8" stroke="#a9b7c8" stroke-width="1" />
+              </pattern>
+              <marker id="flow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0 0 L6 3 L0 6 Z" fill="#8aa4ae" />
+              </marker>
             </defs>
 
-            <!-- 围岩 -->
-            <rect x="0" y="0" width="400" height="300" fill="url(#rock)" />
-            <!-- 图框 -->
-            <rect x="3" y="3" width="394" height="294" fill="none" stroke="#b9cadd" stroke-width="1" />
-
-            <!-- 回风巷（顶部，最高标高）：青色渐变 + 风流箭头 -->
-            <rect x="20" y="255" width="360" height="35" rx="7" fill="url(#gAir)" stroke="#7fc0d4" stroke-opacity=".45" stroke-width="1" />
-            <g fill="#dff4fa" opacity=".85">
-              <polygon points="60,272 72,268 72,276" />
-              <polygon points="120,272 132,268 132,276" />
-              <polygon points="180,272 192,268 192,276" />
-              <polygon points="240,272 252,268 252,276" />
-              <polygon points="300,272 312,268 312,276" />
-              <polygon points="345,272 357,268 357,276" />
+            <!-- 图纸底：坐标网格 + 图框 + 刻度 -->
+            <rect x="0" y="0" width="400" height="300" fill="#f8fafc" />
+            <rect x="0" y="0" width="400" height="300" fill="url(#grid)" />
+            <rect x="0" y="0" width="400" height="300" fill="url(#gridMajor)" />
+            <rect x="3" y="3" width="394" height="294" fill="none" stroke="#c9d6e5" stroke-width="1" />
+            <g fill="#98a7b8" font-size="6" font-family="Arial, sans-serif">
+              <text x="7" y="13">0</text>
+              <text x="100" y="13" text-anchor="middle">100</text>
+              <text x="200" y="13" text-anchor="middle">200</text>
+              <text x="300" y="13" text-anchor="middle">300</text>
+              <text x="393" y="13" text-anchor="end">400 m</text>
+              <text x="6" y="103">100</text>
+              <text x="6" y="203">200</text>
             </g>
-            <text x="200" y="284" text-anchor="middle" fill="#f2fbff" font-size="12" letter-spacing="3">回 风 巷</text>
 
-            <!-- 采区A（西翼工作面）：煤体斜纹 + 顺槽 + 液压支架 -->
-            <rect x="40" y="115" width="120" height="140" rx="6" fill="url(#coal)" stroke="#7f9ec2" stroke-opacity=".5" stroke-width="1.2" stroke-dasharray="5 3" />
-            <g opacity=".55">
-              <rect x="58" y="140" width="84" height="8" rx="4" fill="#3f4652" />
-              <rect x="58" y="168" width="84" height="8" rx="4" fill="#3f4652" />
-              <rect x="58" y="196" width="84" height="8" rx="4" fill="#3f4652" />
-              <rect x="58" y="224" width="84" height="8" rx="4" fill="#3f4652" />
-              <!-- 液压支架（沿工作面排列） -->
-              <g fill="#243549">
-                <rect x="58" y="152" width="7" height="10" rx="1.5" />
-                <rect x="72" y="152" width="7" height="10" rx="1.5" />
-                <rect x="86" y="152" width="7" height="10" rx="1.5" />
-                <rect x="100" y="152" width="7" height="10" rx="1.5" />
-                <rect x="114" y="152" width="7" height="10" rx="1.5" />
-                <rect x="58" y="180" width="7" height="10" rx="1.5" />
-                <rect x="72" y="180" width="7" height="10" rx="1.5" />
-                <rect x="86" y="180" width="7" height="10" rx="1.5" />
-                <rect x="100" y="180" width="7" height="10" rx="1.5" />
-                <rect x="114" y="180" width="7" height="10" rx="1.5" />
-                <rect x="58" y="208" width="7" height="10" rx="1.5" />
-                <rect x="72" y="208" width="7" height="10" rx="1.5" />
-                <rect x="86" y="208" width="7" height="10" rx="1.5" />
-                <rect x="100" y="208" width="7" height="10" rx="1.5" />
-                <rect x="114" y="208" width="7" height="10" rx="1.5" />
-              </g>
-            </g>
-            <text x="100" y="132" text-anchor="middle" fill="#333a44" font-size="12" font-weight="700">采 区 A（西翼）</text>
-
-            <!-- 采区B（东翼工作面）：煤体斜纹 + 顺槽 + 液压支架 -->
-            <rect x="240" y="115" width="120" height="140" rx="6" fill="url(#coal)" stroke="#7f9ec2" stroke-opacity=".5" stroke-width="1.2" stroke-dasharray="5 3" />
-            <g opacity=".55">
-              <rect x="258" y="140" width="84" height="8" rx="4" fill="#3f4652" />
-              <rect x="258" y="168" width="84" height="8" rx="4" fill="#3f4652" />
-              <rect x="258" y="196" width="84" height="8" rx="4" fill="#3f4652" />
-              <rect x="258" y="224" width="84" height="8" rx="4" fill="#3f4652" />
-              <g fill="#243549">
-                <rect x="258" y="152" width="7" height="10" rx="1.5" />
-                <rect x="272" y="152" width="7" height="10" rx="1.5" />
-                <rect x="286" y="152" width="7" height="10" rx="1.5" />
-                <rect x="300" y="152" width="7" height="10" rx="1.5" />
-                <rect x="314" y="152" width="7" height="10" rx="1.5" />
-                <rect x="258" y="180" width="7" height="10" rx="1.5" />
-                <rect x="272" y="180" width="7" height="10" rx="1.5" />
-                <rect x="286" y="180" width="7" height="10" rx="1.5" />
-                <rect x="300" y="180" width="7" height="10" rx="1.5" />
-                <rect x="314" y="180" width="7" height="10" rx="1.5" />
-                <rect x="258" y="208" width="7" height="10" rx="1.5" />
-                <rect x="272" y="208" width="7" height="10" rx="1.5" />
-                <rect x="286" y="208" width="7" height="10" rx="1.5" />
-                <rect x="300" y="208" width="7" height="10" rx="1.5" />
-                <rect x="314" y="208" width="7" height="10" rx="1.5" />
-              </g>
-            </g>
-            <text x="300" y="132" text-anchor="middle" fill="#333a44" font-size="12" font-weight="700">采 区 B（东翼）</text>
-
-            <!-- 联络巷（主溜井 → 两翼采区） -->
-            <rect x="158" y="82" width="24" height="14" rx="3" fill="#31465e" stroke="#a9aeb6" stroke-opacity=".3" stroke-width=".8" />
-            <rect x="218" y="82" width="24" height="14" rx="3" fill="#31465e" stroke="#a9aeb6" stroke-opacity=".3" stroke-width=".8" />
-
-            <!-- 主溜井（中央提升枢纽）：井底 + 井架 + 提升机房 -->
-            <rect x="180" y="70" width="40" height="45" rx="5" fill="url(#gShaft)" stroke="#a9aeb6" stroke-opacity=".4" stroke-width="1" />
-            <circle cx="200" cy="90" r="10.5" fill="none" stroke="#e8eaed" stroke-width="1.6" />
-            <circle cx="200" cy="90" r="4.5" fill="none" stroke="#9db8d4" stroke-width="1" />
-            <line x1="200" y1="79" x2="200" y2="101" stroke="#e8eaed" stroke-width="1.2" />
-            <line x1="189" y1="90" x2="211" y2="90" stroke="#e8eaed" stroke-width="1.2" />
-            <!-- 井架（四腿塔架） -->
-            <g stroke="#6f8ba8" stroke-width="1.1" fill="none">
-              <path d="M190 76 L200 66 L210 76" />
-              <path d="M193 76 L206 76" />
-              <path d="M196 76 L204 76" />
-            </g>
-            <text x="200" y="111" text-anchor="middle" fill="#e6eef8" font-size="9">主溜井</text>
-
-            <!-- 主巷道（运输大巷）：渐变 + 双轨 + 枕木 + 硐室 + 巷道灯 -->
-            <rect x="20" y="20" width="360" height="50" rx="7" fill="url(#gMain)" stroke="#a9aeb6" stroke-opacity=".4" stroke-width="1" />
-            <!-- 双轨 + 枕木 -->
-            <g stroke="#b9cee8" stroke-width="1.3" opacity=".85">
-              <line x1="30" y1="38" x2="370" y2="38" />
-              <line x1="30" y1="48" x2="370" y2="48" />
-            </g>
-            <g stroke="#8ca7c4" stroke-width=".9" opacity=".7">
-              <line x1="42" y1="36" x2="42" y2="50" />
-              <line x1="66" y1="36" x2="66" y2="50" />
-              <line x1="90" y1="36" x2="90" y2="50" />
-              <line x1="114" y1="36" x2="114" y2="50" />
-              <line x1="138" y1="36" x2="138" y2="50" />
-              <line x1="162" y1="36" x2="162" y2="50" />
-              <line x1="238" y1="36" x2="238" y2="50" />
-              <line x1="262" y1="36" x2="262" y2="50" />
-              <line x1="286" y1="36" x2="286" y2="50" />
-              <line x1="310" y1="36" x2="310" y2="50" />
-              <line x1="334" y1="36" x2="334" y2="50" />
-              <line x1="358" y1="36" x2="358" y2="50" />
-            </g>
-            <!-- 井底车场 / 中央变电所硐室 -->
+            <!-- 主巷道（运输大巷）：双帮轮廓 + 双轨 + 枕木 + 中线 -->
             <g>
-              <rect x="176" y="52" width="48" height="16" rx="3" fill="#1e2f45" stroke="#7fa0c4" stroke-opacity=".4" stroke-width=".8" />
-              <text x="200" y="63" text-anchor="middle" fill="#cfe0f2" font-size="6.5">井底车场</text>
+              <rect x="20" y="20" width="360" height="50" fill="#eef3f8" stroke="#93a4b8" stroke-width="1.1" />
+              <rect x="30" y="36" width="340" height="14" fill="url(#sleeper)" />
+              <line x1="30" y1="38" x2="370" y2="38" stroke="#a9b8c9" stroke-width=".8" />
+              <line x1="30" y1="48" x2="370" y2="48" stroke="#a9b8c9" stroke-width=".8" />
+              <line x1="22" y1="45" x2="378" y2="45" stroke="#c3cedb" stroke-width=".7" stroke-dasharray="6 5" />
+              <rect x="176" y="52" width="48" height="16" fill="#e4ebf3" stroke="#9fb0c3" stroke-width=".8" />
+              <text x="200" y="63" text-anchor="middle" fill="#6b7a8d" font-size="6.5">井底车场</text>
+              <g fill="#f0d78d" stroke="#c3b57a" stroke-width=".5">
+                <circle cx="60" cy="28" r="1.5" /><circle cx="140" cy="28" r="1.5" />
+                <circle cx="260" cy="28" r="1.5" /><circle cx="340" cy="28" r="1.5" />
+              </g>
+              <text x="28" y="32" fill="#5f7186" font-size="8" font-weight="600">主巷道 · 运输大巷</text>
             </g>
-            <!-- 巷道照明 -->
+
+            <!-- 联络巷 -->
+            <g fill="#e9eff6" stroke="#a8b7c8" stroke-width=".9">
+              <rect x="158" y="82" width="22" height="12" />
+              <rect x="220" y="82" width="22" height="12" />
+            </g>
+
+            <!-- 主溜井（中央提升枢纽） -->
             <g>
-              <circle cx="60" cy="30" r="7" fill="url(#lampGlow)" />
-              <circle cx="140" cy="30" r="7" fill="url(#lampGlow)" />
-              <circle cx="260" cy="30" r="7" fill="url(#lampGlow)" />
-              <circle cx="340" cy="30" r="7" fill="url(#lampGlow)" />
+              <rect x="180" y="70" width="40" height="45" fill="#e5ecf4" stroke="#8ea0b4" stroke-width="1" />
+              <circle cx="200" cy="90" r="10.5" fill="#f8fafc" stroke="#7e91a7" stroke-width="1" />
+              <circle cx="200" cy="90" r="4" fill="none" stroke="#a9b8ca" stroke-width=".8" />
+              <line x1="200" y1="79" x2="200" y2="101" stroke="#8ea0b4" stroke-width=".8" />
+              <line x1="189" y1="90" x2="211" y2="90" stroke="#8ea0b4" stroke-width=".8" />
+              <g stroke="#9aabc0" stroke-width=".8" fill="none">
+                <path d="M190 76 L200 66 L210 76" />
+                <path d="M193 76 L207 76" />
+              </g>
+              <text x="200" y="111" text-anchor="middle" fill="#5f7186" font-size="7">主溜井</text>
             </g>
-            <text x="200" y="66" text-anchor="middle" fill="#f2f7fd" font-size="12" letter-spacing="3">主 巷 道（运输大巷）</text>
+
+            <!-- 采区 A（西翼工作面）：煤层边界 + 工作面线 + 液压支架 -->
+            <g>
+              <rect x="40" y="115" width="120" height="140" fill="url(#coalHatch)" stroke="#aebdd0" stroke-width="1" stroke-dasharray="5 3" />
+              <g stroke="#9fb0c3" stroke-width=".8">
+                <line x1="52" y1="145" x2="148" y2="145" />
+                <line x1="52" y1="180" x2="148" y2="180" />
+                <line x1="52" y1="215" x2="148" y2="215" />
+              </g>
+              <g fill="url(#support)">
+                <rect x="52" y="150" width="96" height="10" />
+                <rect x="52" y="185" width="96" height="10" />
+                <rect x="52" y="220" width="96" height="10" />
+              </g>
+              <line x1="100" y1="238" x2="100" y2="248" stroke="#8fa1b6" stroke-width=".8" marker-end="url(#flow)" />
+              <text x="100" y="130" text-anchor="middle" fill="#5f7186" font-size="9" font-weight="600">采区 A · 西翼工作面</text>
+              <text x="100" y="140" text-anchor="middle" fill="#9aa8b9" font-size="6.5">-420 m 水平</text>
+            </g>
+
+            <!-- 采区 B（东翼工作面） -->
+            <g>
+              <rect x="240" y="115" width="120" height="140" fill="url(#coalHatch)" stroke="#aebdd0" stroke-width="1" stroke-dasharray="5 3" />
+              <g stroke="#9fb0c3" stroke-width=".8">
+                <line x1="252" y1="145" x2="348" y2="145" />
+                <line x1="252" y1="180" x2="348" y2="180" />
+                <line x1="252" y1="215" x2="348" y2="215" />
+              </g>
+              <g fill="url(#support)">
+                <rect x="252" y="150" width="96" height="10" />
+                <rect x="252" y="185" width="96" height="10" />
+                <rect x="252" y="220" width="96" height="10" />
+              </g>
+              <line x1="300" y1="238" x2="300" y2="248" stroke="#8fa1b6" stroke-width=".8" marker-end="url(#flow)" />
+              <text x="300" y="130" text-anchor="middle" fill="#5f7186" font-size="9" font-weight="600">采区 B · 东翼工作面</text>
+              <text x="300" y="140" text-anchor="middle" fill="#9aa8b9" font-size="6.5">-430 m 水平</text>
+            </g>
+
+            <!-- 回风巷 -->
+            <g>
+              <rect x="20" y="255" width="360" height="35" fill="#eef5f6" stroke="#8fa9b3" stroke-width="1.1" />
+              <line x1="22" y1="272" x2="378" y2="272" stroke="#bcd0d5" stroke-width=".7" stroke-dasharray="6 5" />
+              <g stroke="#7fa3ae" stroke-width=".8" marker-end="url(#flow)" opacity=".8">
+                <line x1="60" y1="280" x2="76" y2="280" />
+                <line x1="130" y1="280" x2="146" y2="280" />
+                <line x1="200" y1="280" x2="216" y2="280" />
+                <line x1="270" y1="280" x2="286" y2="280" />
+                <line x1="330" y1="280" x2="346" y2="280" />
+              </g>
+              <text x="200" y="267" text-anchor="middle" fill="#5c7f88" font-size="9" font-weight="600">回风巷</text>
+            </g>
+
+            <!-- 测量控制点 -->
+            <g fill="#8b9aad" font-size="6" font-family="Arial, sans-serif">
+              <g stroke="#9fb0c3" stroke-width=".7">
+                <path d="M28 88 h6 M31 85 v6" /><path d="M366 88 h6 M369 85 v6" />
+                <path d="M28 238 h6 M31 235 v6" /><path d="M366 238 h6 M369 235 v6" />
+              </g>
+              <text x="37" y="90">M01</text><text x="355" y="90" text-anchor="end">M02</text>
+              <text x="37" y="240">M03</text><text x="355" y="240" text-anchor="end">M04</text>
+            </g>
 
             <!-- 指北针 -->
-            <g transform="translate(378, 16)">
-              <polygon points="0,-8 4,4 0,1.5 -4,4" fill="#333a44" />
-              <text x="0" y="13" text-anchor="middle" font-size="9" fill="#333a44" font-weight="700">N</text>
+            <g transform="translate(378, 108)">
+              <polygon points="0,-7 3.5,4 0,1.5 -3.5,4" fill="#6b7a8d" />
+              <text x="0" y="13" text-anchor="middle" font-size="8" fill="#6b7a8d" font-weight="700">N</text>
             </g>
-            <!-- 比例尺 0-50-100m -->
+
+            <!-- 比例尺 / 图名 -->
             <g transform="translate(20, 292)">
-              <line x1="0" y1="0" x2="100" y2="0" stroke="#3a4048" stroke-width="1.2" />
-              <line x1="0" y1="-3" x2="0" y2="3" stroke="#3a4048" stroke-width="1.2" />
-              <line x1="50" y1="-2" x2="50" y2="2" stroke="#3a4048" stroke-width="1" />
-              <line x1="100" y1="-3" x2="100" y2="3" stroke="#3a4048" stroke-width="1.2" />
-              <rect x="0" y="0" width="50" height="3" fill="#3a4048" opacity=".55" />
-              <text x="0" y="8" font-size="6.5" fill="#4e5969">0</text>
-              <text x="96" y="8" font-size="6.5" fill="#4e5969">100 m</text>
+              <line x1="0" y1="0" x2="100" y2="0" stroke="#6b7a8d" stroke-width="1" />
+              <line x1="0" y1="-3" x2="0" y2="3" stroke="#6b7a8d" stroke-width="1" />
+              <line x1="50" y1="-2" x2="50" y2="2" stroke="#6b7a8d" stroke-width=".8" />
+              <line x1="100" y1="-3" x2="100" y2="3" stroke="#6b7a8d" stroke-width="1" />
+              <rect x="0" y="0" width="50" height="2.5" fill="#6b7a8d" opacity=".7" />
+              <text x="0" y="-5" font-size="6.5" fill="#7b899b">0</text>
+              <text x="100" y="-5" text-anchor="end" font-size="6.5" fill="#7b899b">100 m</text>
             </g>
-            <!-- 图名 -->
-            <text x="380" y="292" text-anchor="end" font-size="8" fill="#86909c">采掘工程平面图 · 1:1000</text>
+            <text x="380" y="292" text-anchor="end" font-size="7" fill="#8b9aad">采掘工程平面图 · 1:1000 · 标高 -460~-380 m</text>
           </svg>
           <v-chart class="scatter-chart" :option="scatterOption" autoresize />
         </div>
         <div class="map-legend">
-          <span><i class="dot" style="background:#2f6fdb"></i>主巷道</span>
-          <span><i class="dot" style="background:#7a5af8"></i>主溜井</span>
-          <span><i class="dot" style="background:#6b7280"></i>采区A</span>
-          <span><i class="dot" style="background:#13c2c2"></i>采区B</span>
-          <span><i class="dot" style="background:#fa8c16"></i>回风巷</span>
+          <span><i class="dot" style="background:#3b6ea8"></i>主巷道</span>
+          <span><i class="dot" style="background:#6f6aa8"></i>主溜井</span>
+          <span><i class="dot" style="background:#7b8794"></i>采区A</span>
+          <span><i class="dot" style="background:#2f8f8f"></i>采区B</span>
+          <span><i class="dot" style="background:#c07f3f"></i>回风巷</span>
           <span class="legend-note">坐标单位：米（X 0-400 · Y 0-300 · Z -460~-380）</span>
         </div>
       </el-card>
@@ -457,11 +436,11 @@ const filteredList = computed(() => {
 
 // 井下平面图散点层（坐标隐藏，用 SVG 平面图做底；坐标范围见后端 zones.py 规范）
 const ZONE_COLORS = {
-  主巷道: '#2f6fdb',
-  主溜井: '#7a5af8',
-  采区A: '#6b7280',
-  采区B: '#13c2c2',
-  回风巷: '#fa8c16',
+  主巷道: '#3b6ea8',
+  主溜井: '#6f6aa8',
+  采区A: '#7b8794',
+  采区B: '#2f8f8f',
+  回风巷: '#c07f3f',
 }
 
 const scatterOption = computed(() => {
@@ -470,7 +449,13 @@ const scatterOption = computed(() => {
     name: p.worker || p.worker_id,
     zone: p.zone_code,
     z: p.z,
-    itemStyle: { color: ZONE_COLORS[p.zone_code] || '#6b7280' },
+    itemStyle: {
+      color: ZONE_COLORS[p.zone_code] || '#6b7280',
+      borderColor: '#fff',
+      borderWidth: 2,
+      shadowBlur: 8,
+      shadowColor: 'rgba(31,52,79,.35)',
+    },
   }))
   return {
     tooltip: {
@@ -498,10 +483,10 @@ const scatterOption = computed(() => {
       {
         name: '人员位置',
         type: 'effectScatter',
-        symbolSize: 13,
-        rippleEffect: { scale: 2.6, brushType: 'stroke' },
+        symbolSize: 11,
+        rippleEffect: { scale: 1.8, brushType: 'stroke', period: 4 },
         data,
-        emphasis: { scale: 1.3 },
+        emphasis: { scale: 1.25 },
       },
     ],
   }
@@ -744,6 +729,7 @@ onMounted(() => {
   aspect-ratio: 4 / 3;
   border-radius: 10px;
   overflow: hidden;
+  background: #f8fafc;
   border: 1px solid #dbe4ef;
   box-shadow: inset 0 1px 6px rgba(29, 33, 41, .06);
 }

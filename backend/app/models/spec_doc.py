@@ -21,6 +21,9 @@ class SpecDocument(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, comment="资料名称/文件名")
     source_format: Mapped[str] = mapped_column(String(20), nullable=False, comment="来源格式 txt/md")
     char_count: Mapped[int] = mapped_column(Integer, default=0, comment="原文字符数")
+    content_hash: Mapped[str | None] = mapped_column(
+        String(64), index=True, comment="原始文件 SHA-256，用于重复导入校验"
+    )
     chunk_count: Mapped[int] = mapped_column(Integer, default=0, comment="分块数")
     chunk_size: Mapped[int] = mapped_column(Integer, default=300, comment="分块长度")
     chunk_overlap: Mapped[int] = mapped_column(Integer, default=60, comment="分块重叠字符数")

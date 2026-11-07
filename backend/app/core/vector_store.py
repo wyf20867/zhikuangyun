@@ -4,6 +4,7 @@ from typing import Any
 import numpy as np
 from sqlalchemy.orm import Session
 
+from app.core import search_cache
 from app.core.embedding import EMBED_DIM, EMBED_MODEL_NAME, embed_query, embed_texts, cosine_matrix
 from app.models.spec import SpecArticle
 from app.models.spec_vec import SpecArticleVec
@@ -41,6 +42,7 @@ def reindex(db: Session) -> dict:
             vec=to_blob(v),
         ))
     db.commit()
+    search_cache.invalidate()
     return {"total": len(articles), "indexed": len(articles), "model": EMBED_MODEL_NAME, "dim": EMBED_DIM}
 
 
@@ -73,7 +75,12 @@ def load_matrix(db: Session) -> tuple[list[SpecArticle], np.ndarray]:
 
 
 def search(db: Session, question: str, top_k: int = 5) -> list[dict[str, Any]]:
-    """语义检索：返回 [{article, score}]，score 为余弦相似度（0~1）"""
+    """语义检索：返回 [{article, score}]，score 为余弦相似度（0~1）
+
+    注意：这是「单次直读数据库」的实现，每次都会全表读取并反序列化向量，
+    适合脚本/调试；线上检索路径（run_search / hybrid_answer / search_all）走
+    core/search_cache 的语料快照，速度更快且结果一致。
+    """
     articles, matrix = load_matrix(db)
     if not articles:
         return []
@@ -103,6 +110,7 @@ def index_chunks(db: Session, chunks: list[SpecChunk]) -> int:
         else:
             db.add(SpecChunkVec(chunk_id=c.id, model=EMBED_MODEL_NAME, dim=EMBED_DIM, vec=to_blob(v)))
     db.commit()
+    search_cache.invalidate()
     return len(chunks)
 
 
@@ -122,6 +130,7 @@ def delete_doc_vecs(db: Session, doc_id: int, commit: bool = True) -> int:
         )
     if commit:
         db.commit()
+        search_cache.invalidate()
     return removed
 
 
@@ -135,6 +144,7 @@ def reindex_chunks(db: Session) -> dict:
     for c, v in zip(chunks, vecs):
         db.add(SpecChunkVec(chunk_id=c.id, model=EMBED_MODEL_NAME, dim=EMBED_DIM, vec=to_blob(v)))
     db.commit()
+    search_cache.invalidate()
     return {"total": len(chunks), "indexed": len(chunks), "model": EMBED_MODEL_NAME, "dim": EMBED_DIM}
 
 
@@ -155,7 +165,10 @@ def load_chunk_matrix(db: Session) -> tuple[list[SpecChunk], list[SpecDocument],
 
 
 def search_chunks(db: Session, question: str, top_k: int = 5) -> list[dict[str, Any]]:
-    """片段语义检索：返回 [{chunk, doc, score}]"""
+    """片段语义检索：返回 [{chunk, doc, score}]
+
+    同为单次直读实现，线上路径请用语料快照（见 search 的说明）。
+    """
     chunks, docs, matrix = load_chunk_matrix(db)
     if not chunks:
         return []
@@ -168,21 +181,39 @@ def search_all(db: Session, question: str, top_k: int = 5) -> list[dict[str, Any
     """统一检索：合并条文与上传资料片段，按语义分排序后取 top_k
 
     返回 [{"kind": "article"|"chunk", "score": float, "article"|"chunk"/"doc": ...}]
+    走语料快照取向量矩阵，避免每次调用重新读库并逐行反序列化。
     """
+    from app.core import search_cache
+
     items: list[dict[str, Any]] = []
     try:
-        for it in search(db, question, top_k=top_k):
-            items.append({"kind": "article", "score": it["score"], "article": it["article"]})
+        corpus = search_cache.get(db)
+    except Exception:  # noqa: BLE001  快照不可用时退化为无结果，由调用方提示资料不足
+        return []
+    try:
+        if corpus.article_matrix.size:
+            sims = cosine_matrix(embed_query(question), corpus.article_matrix)
+            for i in np.argsort(-sims)[:top_k]:
+                items.append({
+                    "kind": "article",
+                    "score": float(sims[i]),
+                    "article": corpus.article_by_id[corpus.article_vec_ids[i]],
+                })
     except Exception:  # noqa: BLE001  条文索引不可用时跳过
         pass
     try:
-        for it in search_chunks(db, question, top_k=top_k):
-            items.append({
-                "kind": "chunk",
-                "score": it["score"],
-                "chunk": it["chunk"],
-                "doc": it["doc"],
-            })
+        if corpus.chunk_matrix.size:
+            sims = cosine_matrix(embed_query(question), corpus.chunk_matrix)
+            for i in np.argsort(-sims)[:top_k]:
+                c = corpus.chunk_by_id.get(corpus.chunk_vec_ids[i])
+                if c is None:
+                    continue
+                items.append({
+                    "kind": "chunk",
+                    "score": float(sims[i]),
+                    "chunk": c,
+                    "doc": corpus.docs.get(c.doc_id),
+                })
     except Exception:  # noqa: BLE001
         pass
     items.sort(key=lambda x: -x["score"])

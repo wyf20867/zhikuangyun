@@ -72,15 +72,21 @@ export const agentReindex = () => request.post('/agent/reindex')
 
 // RAG 资料入库（上传 / 分块 / 索引同步）与独立检索
 export const agentDocList = () => request.get('/agent/documents')
+// timeout 放宽到 5 分钟：大文件解析 + 分块 + 向量化耗时远超默认 15 秒
+// silent=true：多文件上传时由页面统一汇总成功/重复/失败，避免连续弹多条红字
 export const agentDocUpload = (formData, params) =>
   request.post('/agent/documents', formData, {
     params,
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 300000,
+    silent: true,
   })
 export const agentDocUpdate = (id, formData, params) =>
   request.put(`/agent/documents/${id}`, formData, {
     params,
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 300000,
+    silent: true,
   })
 export const agentDocChunks = (id) => request.get(`/agent/documents/${id}/chunks`)
 export const agentDocDelete = (id) => request.delete(`/agent/documents/${id}`)

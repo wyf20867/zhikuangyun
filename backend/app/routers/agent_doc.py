@@ -7,14 +7,17 @@
 - R-04 可独立调用和检查的检索流程（top_k / 模式 / 权重 / 阈值均可调，便于对比）
 - R-08 资料更新或删除后的索引同步（失效内容不再进入新检索结果）
 """
+import hashlib
 import time
 from typing import Any
 
+import numpy as np
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
+from app.core import search_cache
 from app.core.chunker import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_OVERLAP,
@@ -24,6 +27,8 @@ from app.core.chunker import (
     validate_params,
 )
 from app.core.deps import get_current_user, require_roles
+from app.core.embedding import cosine_matrix, embed_query
+from app.core.text_score import score_tokens, tokens
 from app.core.vector_store import (
     build_doc_text,
     delete_doc_vecs,
@@ -32,9 +37,6 @@ from app.core.vector_store import (
     EMBED_MODEL_NAME,
     index_chunks,
     reindex_chunks,
-    search,
-    search_chunks,
-    status as vec_status,
     to_blob,
     to_citation,
 )
@@ -42,15 +44,14 @@ from app.database import get_db
 from app.models.spec import SpecArticle
 from app.models.spec_doc import SpecChunk, SpecDocument
 from app.models.spec_vec import SpecArticleVec
-from app.routers.agent import _score, _tokens
 from app.schemas.common import ok
 
 router = APIRouter(prefix="/agent", tags=["施工规范问答助手-资料入库"])
 
 # 明确声明支持的文档格式（覆盖纯文本与常见办公/PDF 文档）
 ALLOWED_EXT = {".txt", ".md", ".markdown", ".pdf", ".docx", ".doc"}
-MAX_FILE_BYTES = 2 * 1024 * 1024      # 单文件 2MB 上限
-MAX_TEXT_CHARS = 200_000              # 正文字符数上限
+MAX_FILE_BYTES = 20 * 1024 * 1024     # 单文件 20MB 上限
+MAX_TEXT_CHARS = 2_000_000            # 正文字符数上限
 
 
 def _bad(msg: str) -> HTTPException:
@@ -105,8 +106,8 @@ def _extract_text(ext: str, data: bytes) -> str:
     raise _bad(f"不支持的文件格式：{ext}")
 
 
-async def _read_upload(file: UploadFile) -> tuple[str, str]:
-    """读取并校验上传文件，返回 (纯文本, 扩展名)；不合法时抛 400"""
+async def _read_upload(file: UploadFile) -> tuple[str, str, str]:
+    """读取并校验上传文件，返回 (纯文本, 扩展名, 原始文件 SHA-256)；不合法时抛 400"""
     ext = _ext_of(file.filename or "")
     if ext not in ALLOWED_EXT:
         raise _bad(f"不支持的文件格式：{ext or '未知'}，当前支持 {', '.join(sorted(ALLOWED_EXT))}")
@@ -116,21 +117,13 @@ async def _read_upload(file: UploadFile) -> tuple[str, str]:
     if len(data) > MAX_FILE_BYTES:
         raise _bad(f"文件超过 {MAX_FILE_BYTES // 1024 // 1024}MB 上限（当前 {len(data) // 1024}KB）")
 
+    digest = hashlib.sha256(data).hexdigest()
     text = _extract_text(ext, data)
     if not text.strip():
         raise _bad("文件内容为空或仅含空白字符（PDF/Word 中未提取到可见文字）")
     if len(text) > MAX_TEXT_CHARS:
         raise _bad(f"正文超过 {MAX_TEXT_CHARS} 字上限（当前 {len(text)} 字），请拆分或精简后上传")
-    return text, ext.replace(".", "")
-
-
-class _ChunkLike:
-    """让片段复用条文的关键字打分逻辑（_score 需要 title/content/keywords 属性）"""
-
-    def __init__(self, content: str):
-        self.title = ""
-        self.content = content
-        self.keywords = ""
+    return text, ext.replace(".", ""), digest
 
 
 def _write_document(
@@ -142,6 +135,7 @@ def _write_document(
     overlap: int,
     user_id: int | None,
     doc: SpecDocument | None = None,
+    content_hash: str | None = None,
 ) -> SpecDocument:
     """写入或替换一份资料：重建分块并同步向量索引"""
     try:
@@ -160,11 +154,12 @@ def _write_document(
         doc.name = name
         doc.source_format = fmt
         doc.char_count = len(text)
+        doc.content_hash = content_hash
         doc.chunk_size = chunk_size
         doc.chunk_overlap = overlap
     else:
         doc = SpecDocument(
-            name=name, source_format=fmt, char_count=len(text),
+            name=name, source_format=fmt, char_count=len(text), content_hash=content_hash,
             chunk_size=chunk_size, chunk_overlap=overlap, created_by=user_id,
         )
         db.add(doc)
@@ -204,6 +199,37 @@ def _doc_brief(d: SpecDocument) -> dict[str, Any]:
 # ============ 资料导入与维护（R-01 / R-02 / R-08） ============
 
 
+def _find_duplicate(
+    db: Session, digest: str, name: str, char_count: int, exclude_id: int | None = None
+) -> SpecDocument | None:
+    """查找重复资料：优先按文件内容哈希；历史数据（无哈希）按「同名 + 同字数」兜底"""
+    q = db.query(SpecDocument).filter(SpecDocument.content_hash == digest)
+    if exclude_id is not None:
+        q = q.filter(SpecDocument.id != exclude_id)
+    dup = q.first()
+    if dup:
+        return dup
+    q2 = db.query(SpecDocument).filter(
+        SpecDocument.content_hash.is_(None),
+        SpecDocument.name == name,
+        SpecDocument.char_count == char_count,
+    )
+    if exclude_id is not None:
+        q2 = q2.filter(SpecDocument.id != exclude_id)
+    return q2.first()
+
+
+def _dup_error(doc: SpecDocument) -> HTTPException:
+    when = doc.created_at.strftime("%Y-%m-%d %H:%M") if doc.created_at else "此前"
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"该文件已于 {when} 导入过（《{doc.name}》，{doc.char_count} 字），"
+            f"不允许重复导入；如需替换内容请在列表中对该资料执行「重建索引」或直接删除后重新上传"
+        ),
+    )
+
+
 @router.post("/documents")
 async def upload_document(
     file: UploadFile = File(..., description="资料文件，支持 .txt / .md / .pdf / .docx / .doc"),
@@ -212,15 +238,22 @@ async def upload_document(
     db: Session = Depends(get_db),
     user=Depends(require_roles("admin")),
 ):
-    """导入资料：校验格式 → 提取文本 → 分块 → 生成向量并入库"""
+    """导入资料：校验格式 → 提取文本 → 查重 → 分块 → 生成向量并入库"""
     started = time.perf_counter()
     try:
         validate_params(chunk_size, overlap)
     except ValueError as e:
         raise _bad(str(e))
 
-    text, fmt = await _read_upload(file)
-    doc = _write_document(db, file.filename or "未命名资料", fmt, text, chunk_size, overlap, user.id)
+    text, fmt, digest = await _read_upload(file)
+    name = file.filename or "未命名资料"
+    dup = _find_duplicate(db, digest, name, len(text))
+    if dup:
+        raise _dup_error(dup)
+
+    doc = _write_document(
+        db, name, fmt, text, chunk_size, overlap, user.id, content_hash=digest
+    )
     return ok({
         "doc": _doc_brief(doc),
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
@@ -233,9 +266,13 @@ def list_documents(
     db: Session = Depends(get_db),
     _=Depends(get_current_user),
 ):
-    """已导入资料列表"""
-    # ID 为自增主键，固定按 ID 升序（1→N）
-    docs = db.query(SpecDocument).order_by(SpecDocument.id).all()
+    """已导入资料列表（按添加时间倒序，最新导入的排在最前面）"""
+    # created_at 精度到秒，同一秒内连续导入时用自增 ID 倒序兜底，保证顺序稳定
+    docs = (
+        db.query(SpecDocument)
+        .order_by(desc(SpecDocument.created_at), desc(SpecDocument.id))
+        .all()
+    )
     return ok({"total": len(docs), "list": [_doc_brief(d) for d in docs]})
 
 
@@ -289,9 +326,14 @@ async def update_document(
     except ValueError as e:
         raise _bad(str(e))
 
-    text, fmt = await _read_upload(file)
+    text, fmt, digest = await _read_upload(file)
+    dup = _find_duplicate(db, digest, file.filename or doc.name, len(text), exclude_id=doc.id)
+    if dup:
+        raise _dup_error(dup)
+
     doc = _write_document(
-        db, file.filename or doc.name, fmt, text, chunk_size, overlap, user.id, doc=doc
+        db, file.filename or doc.name, fmt, text, chunk_size, overlap, user.id,
+        doc=doc, content_hash=digest,
     )
     return ok({
         "doc": _doc_brief(doc),
@@ -365,90 +407,124 @@ class AgentSearchRequest(BaseModel):
     vec_floor: float = Field(default=0.30, ge=0.0, le=1.0, description="语义相似度阈值，低于该值视为不可靠")
 
 
-def run_search(
-    db: Session,
-    question: str,
-    top_k: int = 5,
-    mode: str = "hybrid",
-    source: str = "all",
-    w_vec: float = 0.55,
-    w_kw: float = 0.45,
-    vec_floor: float = 0.30,
-) -> dict:
-    """独立检索核心实现
+# 关键词打分的占位入参：片段没有标题与人工关键词，预先备好空值避免每次新建
+_EMPTY_KWS: list[str] = []
+_EMPTY_TOKENS: set[str] = set()
 
-    抽成函数供 HTTP 接口与评估接口（/agent/eval/run）共用，
-    避免评估时再对自己发一轮 HTTP 请求。
+
+def _vec_hits(matrix, ids: list[int], question: str, limit: int, floor: float) -> dict[int, float]:
+    """从快照向量矩阵取语义分前 limit 个（且 >= floor）的 id → 相似度
+
+    向量不可用（模型缺失 / 索引为空 / 维度不匹配）时返回空字典，
+    由调用方降级为纯关键词检索——检索接口不应因为语义侧异常而整体失败。
     """
-    started = time.perf_counter()
-    question = (question or "").strip()
-    use_vec = mode in ("vector", "hybrid")
-    use_kw = mode in ("keyword", "hybrid")
-    ready = False
+    if matrix.size == 0:
+        return {}
     try:
-        ready = vec_status(db)["ready"]
+        sims = cosine_matrix(embed_query(question), matrix)
     except Exception:  # noqa: BLE001
-        ready = False
+        return {}
+    order = np.argsort(-sims)[: min(limit, len(ids))]
+    return {ids[i]: float(sims[i]) for i in order if sims[i] >= floor}
 
-    candidates: list[dict[str, Any]] = []
+
+def _collect(
+    corpus,
+    question: str,
+    top_k: int,
+    source: str,
+    vec_floor: float,
+    need_vec: bool = True,
+    need_kw: bool = True,
+) -> list[dict[str, Any]]:
+    """一次算好候选池：语义分与关键词分同时就位，供三种检索模式复用
+
+    语料快照已预分词，这里只剩集合求交与矩阵乘，近千块也只要 1~2ms；
+    同一个问题评估时要在 vector / keyword / hybrid 下各判一次，共用这一份候选池即可。
+    need_vec / need_kw 与历史实现保持一致：纯关键词模式不触发向量化（避免白等模型加载），
+    纯语义模式不算关键词分（省掉近千次集合求交）。
+    """
+    q_lower = question.lower()
+    q_tokens = tokens(question)
+    limit = max(top_k * 4, 20)
+    cands: list[dict[str, Any]] = []
 
     # ---- 条文 ----
     if source in ("all", "article"):
-        vec_map: dict[int, float] = {}
-        if use_vec and ready:
-            try:
-                for it in search(db, question, top_k=max(top_k * 4, 20)):
-                    if it["score"] >= vec_floor:
-                        vec_map[it["article"].id] = it["score"]
-            except Exception:  # noqa: BLE001
-                vec_map = {}
-        q_tokens_all = _tokens(question)
-        for a in db.query(SpecArticle).all():
-            kw, _cov, hits = _score(question, q_tokens_all, a) if use_kw else (0.0, 0.0, [])
-            candidates.append({
+        vec_map = (
+            _vec_hits(corpus.article_matrix, corpus.article_vec_ids, question, limit, vec_floor)
+            if need_vec else {}
+        )
+        for a in corpus.articles:
+            kw, _cov, hits = (
+                score_tokens(q_lower, q_tokens, a.kws, a.title_tokens, a.tokens)
+                if need_kw else (0.0, 0.0, [])
+            )
+            cands.append({
                 "kind": "article", "vec": vec_map.get(a.id, 0.0), "kw": kw,
-                "hits": hits, "ref": a, "doc": None,
+                "hits": hits, "ref": a, "doc": None, "ord": len(cands),
             })
 
     # ---- 上传资料片段 ----
     if source in ("all", "doc"):
-        chunk_vec: dict[int, tuple[float, Any, Any]] = {}
-        if use_vec and ready:
-            try:
-                for it in search_chunks(db, question, top_k=max(top_k * 4, 20)):
-                    if it["score"] >= vec_floor:
-                        chunk_vec[it["chunk"].id] = (it["score"], it["chunk"], it["doc"])
-            except Exception:  # noqa: BLE001
-                chunk_vec = {}
-        # 片段可能没有语义命中（纯关键词模式），需按 doc_id 补齐所属资料
-        docs_map = {d.id: d for d in db.query(SpecDocument).all()}
-        for c in db.query(SpecChunk).all():
-            if c.id in chunk_vec:
-                vec, chunk_obj, doc_obj = chunk_vec[c.id]
-            else:
-                vec, chunk_obj, doc_obj = 0.0, c, docs_map.get(c.doc_id)
-            kw, _cov, hits = _score(question, _tokens(question), _ChunkLike(c.content)) if use_kw else (0.0, 0.0, [])
-            candidates.append({
-                "kind": "chunk", "vec": vec, "kw": kw,
-                "hits": hits, "ref": chunk_obj, "doc": doc_obj,
+        chunk_vec = (
+            _vec_hits(corpus.chunk_matrix, corpus.chunk_vec_ids, question, limit, vec_floor)
+            if need_vec else {}
+        )
+        docs_map = corpus.docs
+        for c in corpus.chunks:
+            kw, _cov, _hits = (
+                score_tokens(q_lower, q_tokens, _EMPTY_KWS, _EMPTY_TOKENS, c.tokens)
+                if need_kw else (0.0, 0.0, [])
+            )
+            cands.append({
+                "kind": "chunk", "vec": chunk_vec.get(c.id, 0.0), "kw": kw,
+                "hits": [], "ref": c, "doc": docs_map.get(c.doc_id), "ord": len(cands),
             })
+    return cands
 
-    # ---- 归一化与融合 ----
-    kw_max = max((c["kw"] for c in candidates), default=0.0)
+
+def _rank(
+    cands: list[dict[str, Any]],
+    mode: str,
+    top_k: int,
+    w_vec: float,
+    w_kw: float,
+) -> tuple[list[dict[str, Any]], float, float]:
+    """按指定模式对候选池加权排序，返回 (前 top_k 候选, 实际语义权重, 实际关键词权重)
+
+    排序键取 (-融合分, 候选原始序)，与历史版本「先构造同序候选再做稳定排序」等价，
+    保证同一份语料下结果顺序完全不变（评估基线不受影响）。
+    """
     if mode == "vector":
         w_vec, w_kw = 1.0, 0.0
     elif mode == "keyword":
         w_vec, w_kw = 0.0, 1.0
 
-    for c in candidates:
+    kw_max = max((c["kw"] for c in cands), default=0.0)
+    picked: list[dict[str, Any]] = []
+    for c in cands:
         kw_norm = (c["kw"] / kw_max) if kw_max else 0.0
         c["final"] = w_vec * c["vec"] + w_kw * kw_norm
+        if c["final"] > 0:
+            picked.append(c)
+    picked.sort(key=lambda c: (-c["final"], c["ord"]))
+    return picked[:top_k], w_vec, w_kw
 
-    picked = sorted(
-        [c for c in candidates if c["final"] > 0],
-        key=lambda c: -c["final"],
-    )[:top_k]
 
+def _payload(
+    question: str,
+    picked: list[dict[str, Any]],
+    *,
+    mode: str,
+    source: str,
+    top_k: int,
+    w_vec: float,
+    w_kw: float,
+    vec_floor: float,
+    ready: bool,
+    started: float,
+) -> dict:
     results = []
     for c in picked:
         item: dict[str, Any] = {"kind": c["kind"], "score": c["final"]}
@@ -474,6 +550,73 @@ def run_search(
         "candidates": results,
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
     }
+
+
+def run_search(
+    db: Session,
+    question: str,
+    top_k: int = 5,
+    mode: str = "hybrid",
+    source: str = "all",
+    w_vec: float = 0.55,
+    w_kw: float = 0.45,
+    vec_floor: float = 0.30,
+    corpus=None,
+) -> dict:
+    """独立检索核心实现
+
+    抽成函数供 HTTP 接口与评估接口（/agent/eval/run）共用，
+    避免评估时再对自己发一轮 HTTP 请求。
+    """
+    started = time.perf_counter()
+    question = (question or "").strip()
+    corpus = corpus or search_cache.get(db)
+    cands = _collect(
+        corpus, question, top_k, source, vec_floor,
+        need_vec=mode in ("vector", "hybrid"),
+        need_kw=mode in ("keyword", "hybrid"),
+    )
+    picked, w_vec, w_kw = _rank(cands, mode, top_k, w_vec, w_kw)
+    return _payload(
+        question, picked,
+        mode=mode, source=source, top_k=top_k, w_vec=w_vec, w_kw=w_kw,
+        vec_floor=vec_floor, ready=corpus.ready, started=started,
+    )
+
+
+def run_search_multi(
+    db: Session,
+    question: str,
+    top_k: int = 5,
+    modes: tuple[str, ...] = ("vector", "keyword", "hybrid"),
+    source: str = "all",
+    vec_floor: float = 0.30,
+    w_vec: float = 0.55,
+    w_kw: float = 0.45,
+    corpus=None,
+) -> dict[str, dict]:
+    """同一问题一次检索、多种模式分别排序（评估对比用）
+
+    候选池只构建一次，各模式仅重算加权与排序，结果与逐个 run_search 完全一致，
+    但把「读语料 + 打分」从 3 遍压到 1 遍。
+
+    注意：各模式共用同一份打分明细，因此 keyword 结果里也会带出 vector_score、
+    vector 结果里也会带出 keyword_score（仅作展示参考，不参与该模式的融合计算）；
+    逐模式的对外接口 run_search 仍按旧口径只计算本模式需要的分量。
+    """
+    started = time.perf_counter()
+    question = (question or "").strip()
+    corpus = corpus or search_cache.get(db)
+    cands = _collect(corpus, question, top_k, source, vec_floor)
+    out: dict[str, dict] = {}
+    for m in modes:
+        picked, m_w_vec, m_w_kw = _rank(cands, m, top_k, w_vec, w_kw)
+        out[m] = _payload(
+            question, picked,
+            mode=m, source=source, top_k=top_k, w_vec=m_w_vec, w_kw=m_w_kw,
+            vec_floor=vec_floor, ready=corpus.ready, started=started,
+        )
+    return out
 
 
 @router.post("/search")
