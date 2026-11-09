@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     LANGSMITH_API_KEY: str = ""
     LANGSMITH_PROJECT: str = "智矿云-Agent"
 
+    # APISpace 外部数据服务（Agent 的天气预警 / 分钟级降水预报两个外部工具）
+    # 留空时两个工具会明确返回「未配置密钥」，不会伪造数据
+    APISPACE_TOKEN: str = ""
+
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]

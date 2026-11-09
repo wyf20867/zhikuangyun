@@ -56,6 +56,12 @@ const routes = [
         meta: { title: '智能问答', icon: 'ChatDotRound' },
       },
       {
+        path: 'agent-runs',
+        name: 'AgentRuns',
+        component: () => import('@/views/AgentRuns.vue'),
+        meta: { title: '运行记录', icon: 'Tickets' },
+      },
+      {
         path: 'agent-eval',
         alias: 'agent-search',
         name: 'AgentSearch',
@@ -85,6 +91,12 @@ const routes = [
         name: 'System',
         component: () => import('@/views/System.vue'),
         meta: { title: '系统管理', icon: 'Tools', roles: ['admin'] },
+      },
+      {
+        path: 'logs',
+        name: 'Logs',
+        component: () => import('@/views/Logs.vue'),
+        meta: { title: '操作日志', icon: 'Tickets', roles: ['admin'] },
       },
     ],
   },

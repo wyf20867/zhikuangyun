@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import Base, engine
 from app.routers import auth, safety, personnel, operations, production, devices, dashboard, system, agent
-from app.routers import agent_online, agent_vector, agent_doc, agent_eval, agent_agent, model_service
+from app.routers import agent_online, agent_vector, agent_doc, agent_eval, agent_agent, model_service, logs
+from app.core.audit import AuditLogMiddleware
 
 
 @asynccontextmanager
@@ -54,6 +55,24 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001
         pass
 
+    # 兼容旧库：t_agent_run 补齐执行状态与终止原因（A-07 / C-05）
+    try:
+        from sqlalchemy import inspect, text
+
+        cols = {c["name"] for c in inspect(engine).get_columns("t_agent_run")}
+        patches = {
+            "status": "ALTER TABLE t_agent_run ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'success'",
+            "termination_reason": "ALTER TABLE t_agent_run ADD COLUMN termination_reason VARCHAR(32)",
+            "tool_calls": "ALTER TABLE t_agent_run ADD COLUMN tool_calls INTEGER NOT NULL DEFAULT 0",
+            "error_message": "ALTER TABLE t_agent_run ADD COLUMN error_message TEXT",
+        }
+        with engine.begin() as conn:
+            for col, sql in patches.items():
+                if col not in cols:
+                    conn.execute(text(sql))
+    except Exception:  # noqa: BLE001
+        pass
+
     # 预热检索语料快照：把条文/分块的文本、分词与向量矩阵提前装进内存，
     # 避免服务启动后第一次检索要等 100ms 以上的构建；失败不影响启动。
     try:
@@ -96,6 +115,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 自动操作日志：统一拦截写操作，记录「谁在什么时候干了什么事」
+# 后添加的中间件位于外层，OPTIONS 预检与 GET 由 _should_log 直接放行
+app.add_middleware(AuditLogMiddleware)
+
 # 路由注册（统一前缀 /api/v1）
 API_PREFIX = "/api/v1"
 app.include_router(auth.router, prefix=API_PREFIX)
@@ -113,6 +136,7 @@ app.include_router(agent_doc.router, prefix=API_PREFIX)
 app.include_router(agent_eval.router, prefix=API_PREFIX)
 app.include_router(agent_agent.router, prefix=API_PREFIX)
 app.include_router(model_service.router, prefix=API_PREFIX)
+app.include_router(logs.router, prefix=API_PREFIX)
 
 
 @app.get("/", tags=["默认"])

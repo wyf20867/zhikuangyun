@@ -1,20 +1,29 @@
 """Agent 工具层：定义可被大模型调用的真实工具（function calling）
 
 对应项目三验收项：
-- A-01 至少两个真实工具（知识检索 + 业务数据查询）
-- A-02 模型自主选择工具与参数（schema 由本模块声明，传给 Qwen 的 tools 参数）
-- A-04 权限校验：业务查询强制按角色/所属矿山过滤（effective_mine）
-- A-06 失败处理：工具异常时返回错误文本给模型自我纠正，不抛 500
+- A-01 六个真实工具：知识检索、业务查询、态势聚合 + 三个外部信息查询
+- A-02 模型自主选择工具与参数（TOOL_SCHEMAS 传给 Qwen 的 tools 参数）
+- A-04 参数用 Pydantic 强校验；工具级角色策略与项目一 REST 路由保持一致，
+       业务数据再经 effective_mine 做矿山级隔离
+- A-06 真失败抛 ToolError，由 call_tool 转成 ToolResult(ok=False)，
+       错误文本回灌模型，绝不把失败标成成功，也不抛 500
+- A-07 落库与 SSE 事件中的参数统一经 redact_args 脱敏
 
 设计约束：
 - 所有数据库访问走 ORM 参数化查询，禁止字符串拼接 SQL（防注入）；
-- 工具返回纯文本（截断保护），由 Agent 循环回灌为 role=tool 消息。
+- 工具返回纯文本（截断保护），由 Agent 循环回灌为 role=tool 消息；
+- 外部服务未配置密钥或调用失败时一律如实报错，禁止伪造数据。
 """
 import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
+from app.core import apispace
 from app.core.deps import effective_mine
 from app.core.vector_store import search_all, to_citation
 from app.core.observ import observe
@@ -26,6 +35,124 @@ from app.models.user import User
 
 # 单个工具结果回灌给模型的最大字符数（防止上下文爆炸）
 MAX_TOOL_RESULT_CHARS = 1500
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(key|token|secret|password|authorization|credential|cookie)", re.I
+)
+
+
+class ToolError(Exception):
+    """工具真实失败：网络异常、密钥缺失、外部服务报错、接口结构异常、参数非法。"""
+
+
+class ToolPermissionError(ToolError):
+    """当前用户无权访问该工具或该业务实体（A-04）。"""
+
+
+@dataclass
+class ToolResult:
+    """结构化工具结果：ok 由执行状态决定，不再靠返回文本前缀猜测。"""
+
+    ok: bool
+    content: str
+    citations: list[dict] = field(default_factory=list)
+    error: str = ""
+
+
+def redact_args(args: dict) -> dict:
+    """A-07：运行记录与 SSE 事件中的参数脱敏，避免密钥/令牌被记录或展示。"""
+    out: dict[str, Any] = {}
+    for key, value in (args or {}).items():
+        if _SENSITIVE_KEY_RE.search(str(key)):
+            out[key] = "***"
+        elif isinstance(value, str) and len(value) > 200:
+            out[key] = value[:200] + "…"
+        else:
+            out[key] = value
+    return out
+
+
+class _ArgsModel(BaseModel):
+    """工具入参基类：多传字段一律拒绝，便于模型得到明确的纠正信号。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class KnowledgeSearchArgs(_ArgsModel):
+    question: str = Field(..., min_length=1, max_length=500)
+    top_k: int = Field(3, ge=1, le=5)
+
+
+class BusinessQueryArgs(_ArgsModel):
+    entity: Literal["alerts", "metrics", "production", "personnel"]
+    mine_id: int | None = Field(None, ge=1)
+    zone: str | None = Field(None, max_length=64)
+    limit: int = Field(5, ge=1, le=20)
+
+
+class WeatherQueryArgs(_ArgsModel):
+    city: str = Field(..., min_length=1, max_length=64)
+
+
+class SafetySummaryArgs(_ArgsModel):
+    mine_id: int | None = Field(None, ge=1)
+
+
+class ExternalQueryArgs(_ArgsModel):
+    city: str | None = Field(None, max_length=64)
+    lonlat: str | None = Field(None, max_length=64)
+
+
+TOOL_ARGS_MODELS = {
+    "knowledge_search": KnowledgeSearchArgs,
+    "business_query": BusinessQueryArgs,
+    "weather_query": WeatherQueryArgs,
+    "weather_alarm_query": ExternalQueryArgs,
+    "rainfall_nowcast_query": ExternalQueryArgs,
+    "safety_summary": SafetySummaryArgs,
+}
+
+# 与项目一业务路由的角色守卫保持一致：
+#   safety.py / personnel.py -> require_roles("admin", "safety")
+#   production.py            -> require_roles("admin", "dispatcher")
+# 空元组表示「所有已登录用户可用」（知识库与公共气象数据为共享资源）。
+BUSINESS_ENTITY_ROLES = {
+    "alerts": ("admin", "safety"),
+    "metrics": ("admin", "safety"),
+    "personnel": ("admin", "safety"),
+    "production": ("admin", "dispatcher"),
+}
+TOOL_ROLES = {
+    "knowledge_search": (),
+    "weather_query": (),
+    "weather_alarm_query": (),
+    "rainfall_nowcast_query": (),
+    "safety_summary": ("admin", "safety"),
+    "business_query": (),
+}
+
+
+def check_tool_permission(name: str, args: dict, user) -> None:
+    """A-04：工具访问遵守当前用户权限，与 REST 路由使用同一套角色规则。
+
+    Agent 工具直接读 ORM、不经过业务路由，因此必须在此处补上角色校验，
+    否则任意登录角色可借 business_query 读到 /safety/* 下受保护的数据。
+    """
+    role = getattr(user, "role", None)
+    roles = TOOL_ROLES.get(name, ())
+    if roles and role not in roles:
+        raise ToolPermissionError(
+            f"当前角色无权使用工具 {name}，允许角色：{'/'.join(roles)}；"
+            "请如实告知用户权限不足，不要改用其他工具绕过"
+        )
+    if name == "business_query":
+        entity = args.get("entity")
+        allowed = BUSINESS_ENTITY_ROLES.get(entity, ())
+        if allowed and role not in allowed:
+            raise ToolPermissionError(
+                f"当前角色无权查询业务对象 {entity}，允许角色：{'/'.join(allowed)}；"
+                "请如实告知用户权限不足，不要改用其他工具绕过"
+            )
 
 # ---------------------------------------------------------------------------
 # 工具 Schema（OpenAI function calling 格式，直接传给 Qwen 的 tools 参数）
@@ -126,6 +253,61 @@ TOOL_SCHEMAS = [
                     "mine_id": {
                         "type": "integer",
                         "description": "矿山 id，可选；不传则按当前用户权限范围统计",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "weather_alarm_query",
+            "description": (
+                "查询指定城市/矿区当前生效中的气象灾害预警（APISpace 天气预警接口，"
+                "原始数据来自国家预警中心，覆盖暴雨、山洪、地质灾害、城市内涝、雷电、大风等 46 类）。"
+                "凡涉及矿井防汛、暴雨停工、边坡与露天作业风险、是否需要撤人，"
+                "或问「有没有预警/预警信号」时必须调用本工具；它与 weather_query 不同，"
+                "weather_query 只返回实时气温风力，本工具返回官方发布的灾害预警信号。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {
+                        "type": "string",
+                        "description": "城市名（中文或拼音），如'太原'、'鄂尔多斯'；与 lonlat 二选一",
+                    },
+                    "lonlat": {
+                        "type": "string",
+                        "description": "可选，经度,纬度，如 '112.55,37.87'；提供时优先使用",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rainfall_nowcast_query",
+            "description": (
+                "查询指定城市/矿区未来 2 小时内分钟级、公里级降水预报"
+                "（APISpace 分钟级降水预报接口，返回降水结论与分时序列）。"
+                "凡涉及短时强降水、暴雨来临时间、矿井防汛、井口排水、"
+                "露天作业窗口、要不要暂缓下井或停工时必须调用本工具；"
+                "它与 weather_alarm_query 不同：后者查已发布的官方预警信号，"
+                "本工具查未来 2 小时会不会下雨、雨何时变大何时停。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {
+                        "type": "string",
+                        "description": "城市名（中文或拼音），如'太原'；与 lonlat 二选一",
+                    },
+                    "lonlat": {
+                        "type": "string",
+                        "description": "可选，经度,纬度，如 '112.55,37.87'；提供时优先使用",
                     },
                 },
                 "required": [],
@@ -244,7 +426,9 @@ def _business_query(db: Session, user, entity: str, mine_id: int | None = None,
             return "未查询到井下人员定位数据。"
         return f"井下人员最新定位（共 {len(seen)} 人有轨迹记录）：\n" + "\n".join(out)
 
-    return f"未知的业务对象：{entity}。可选值：alerts / metrics / production / personnel。"
+    raise ToolError(
+        f"未知的业务对象：{entity}。可选值：alerts / metrics / production / personnel。"
+    )
 
 
 # WMO 天气代码 → 中文描述（Open-Meteo current weather_code）
@@ -266,7 +450,7 @@ def _weather_query(city: str) -> str:
 
     city = (city or "").strip()
     if not city:
-        return "未提供城市名，无法查询天气。"
+        raise ToolError("未提供城市名，无法查询天气，请向用户询问城市名后再试。")
     try:
         geo_url = (
             "https://geocoding-api.open-meteo.com/v1/search?name="
@@ -277,7 +461,7 @@ def _weather_query(city: str) -> str:
             geo = json.loads(resp.read().decode("utf-8"))
         results = geo.get("results") or []
         if not results:
-            return f"未找到城市「{city}」的地理信息，请确认城市名后重试。"
+            raise ToolError(f"未找到城市「{city}」的地理信息，请确认城市名后重试。")
         loc = results[0]
 
         wx_url = (
@@ -289,7 +473,7 @@ def _weather_query(city: str) -> str:
             wx = json.loads(resp.read().decode("utf-8"))
         cur = wx.get("current") or {}
         if not cur:
-            return f"「{loc.get('name', city)}」天气数据暂不可用。"
+            raise ToolError(f"「{loc.get('name', city)}」天气数据暂不可用。")
         code = cur.get("weather_code")
         code = int(code) if code is not None else -1
         desc = _WMO_CODES.get(code, f"天气代码{code}")
@@ -301,8 +485,170 @@ def _weather_query(city: str) -> str:
             f"- 风速：{cur.get('wind_speed_10m')} km/h\n"
             f"- 数据来源：Open-Meteo（{cur.get('time', '')} 当地时间）"
         )
+    except ToolError:
+        raise
     except Exception as e:  # noqa: BLE001
-        return f"天气查询失败：{e}。请如实告知用户暂时无法获取天气数据。"
+        raise ToolError(f"天气查询失败：{e}。请如实告知用户暂时无法获取天气数据。") from e
+
+
+# ---------------------------------------------------------------------------
+# 外部工具二/三：APISpace 天气预警 + 分钟级降水预报（项目三 A-01 外部信息查询）
+# 城市名先经 Open-Meteo 地理编码转经纬度，再调 APISpace；零 Key 时明确报错
+# ---------------------------------------------------------------------------
+_LONLAT_RE = re.compile(r"-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?")
+
+
+def _geocode_city(city: str) -> dict | None:
+    """城市名 → 经纬度（复用 weather_query 使用的 Open-Meteo 地理编码公共接口）。"""
+    import urllib.parse
+    import urllib.request
+
+    url = (
+        "https://geocoding-api.open-meteo.com/v1/search?name="
+        + urllib.parse.quote(city)
+        + "&count=1&language=zh&format=json"
+    )
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        geo = json.loads(resp.read().decode("utf-8"))
+    results = geo.get("results") or []
+    return results[0] if results else None
+
+
+def _resolve_lonlat(city: str, lonlat: str) -> tuple[str, str]:
+    """返回 (lonlat 查询串, 位置显示名)；参数不合法或地理编码失败一律抛 ToolError。"""
+    lonlat = (lonlat or "").strip()
+    if lonlat:
+        if not _LONLAT_RE.fullmatch(lonlat):
+            raise ToolError("经纬度格式不合法，应为 '经度,纬度'，如 '112.55,37.87'。")
+        return lonlat.replace(" ", ""), lonlat
+    city = (city or "").strip()
+    if not city:
+        raise ToolError("请提供城市名或经纬度（格式：经度,纬度）后再查询，必要时向用户请求补充信息。")
+    try:
+        loc = _geocode_city(city)
+    except Exception as e:  # noqa: BLE001
+        raise ToolError(f"城市地理编码失败：{e}。请确认城市名或改传 lonlat 参数。") from e
+    if not loc:
+        raise ToolError(f"未找到城市「{city}」的地理信息，请确认城市名或改传 lonlat 参数。")
+    region = " · ".join(part for part in (loc.get("admin1", ""), loc.get("country", "")) if part)
+    name = str(loc.get("name", city))
+    place = f"{name}（{region}）" if region else name
+    return f"{loc['longitude']},{loc['latitude']}", place
+
+
+@observe(name="weather_alarm_query", run_type="tool")
+def _weather_alarm_query(city: str = "", lonlat: str = "") -> str:
+    """APISpace 天气预警：暴雨/山洪/地质灾害等官方预警，用于矿井防汛与停工决策。"""
+    lonlat_value, place = _resolve_lonlat(city, lonlat)
+    try:
+        data = apispace.get("weather_alarm", lonlat=lonlat_value)
+    except Exception as e:  # noqa: BLE001
+        raise ToolError(
+            f"天气预警查询失败：{e}。请如实告知用户暂未取到预警数据，不要判断为「无预警」。"
+        ) from e
+
+    rows = apispace.find_list(data)
+    if rows is None:
+        message = data.get("message") or data.get("msg") or ""
+        if message:
+            raise ToolError(f"天气预警接口返回：{message}。请如实告知用户本次查询未成功。")
+        raise ToolError(
+            f"天气预警接口返回结构无法识别，原始返回：{json.dumps(data, ensure_ascii=False)[:600]}"
+        )
+    if not rows:
+        return (
+            f"{place} 当前无生效中的气象灾害预警（APISpace 天气预警接口 / 国家预警中心数据）。\n"
+            f"- 查询位置：{lonlat_value}\n"
+            "- 注意：「无生效预警」只代表当前没有发布中的预警信号，"
+            "仍应结合 weather_query 实时天气与 business_query 本地监测指标判断。"
+        )
+
+    lines = [f"{place} 当前生效气象灾害预警（共 {len(rows)} 条，APISpace / 国家预警中心）："]
+    for row in rows[:8]:
+        if not isinstance(row, dict):
+            lines.append(f"- {str(row)[:120]}")
+            continue
+        title = apispace.pick(row, "title", "headline", "alarm_title", "name", "content", default="未命名预警")
+        kind = apispace.pick(row, "type", "alarm_type", "category", "event")
+        level = apispace.pick(row, "level", "severity", "alarm_level", "grade", "color")
+        pub = apispace.pick(row, "publish_time", "issuetime", "issue_time", "pub_time", "time", "effective")
+        meta = " / ".join(part for part in (kind, level, pub) if part)
+        lines.append(f"- {title}" + (f"（{meta}）" if meta else ""))
+
+    blob = json.dumps(rows, ensure_ascii=False)
+    risky = [
+        word for word in ("暴雨", "山洪", "地质", "洪涝", "内涝", "洪水", "台风", "雷电", "大风", "暴雪", "滑坡", "泥石流")
+        if word in blob
+    ]
+    if risky:
+        lines.append(f"- 涉及矿井防汛/边坡/露天作业风险：{'、'.join(risky)}")
+        lines.append(
+            "- 建议：核对矿井排水系统、井口标高与边坡监测，必要时停止露天及受水害威胁区域作业；"
+            "具体处置条号请调用 knowledge_search 检索规程依据。"
+        )
+    lines.append("- 数据来源：APISpace「天气预警」接口，预警原始数据来自国家预警中心。")
+    return "\n".join(lines)
+
+
+@observe(name="rainfall_nowcast_query", run_type="tool")
+def _rainfall_nowcast_query(city: str = "", lonlat: str = "") -> str:
+    """APISpace 分钟级降水预报：未来 2 小时降水，用于矿井防汛与作业窗口判断。"""
+    lonlat_value, place = _resolve_lonlat(city, lonlat)
+    try:
+        data = apispace.get("rainfall_nowcast", lonlat=lonlat_value)
+    except Exception as e:  # noqa: BLE001
+        raise ToolError(
+            f"降水预报查询失败：{e}。请如实告知用户暂未取到预报，不要说成「不会下雨」。"
+        ) from e
+
+    if str(data.get("status", "0")) not in ("0", "200", "success", "ok"):
+        message = (
+            data.get("msg_zh") or data.get("msg") or data.get("message")
+            or json.dumps(data, ensure_ascii=False)[:300]
+        )
+        raise ToolError(f"降水预报接口返回：{message}。请如实告知用户本次查询未成功。")
+
+    result = data.get("result") or {}
+    if not isinstance(result, dict):
+        raise ToolError(
+            f"降水预报接口返回结构无法识别，原始返回：{json.dumps(data, ensure_ascii=False)[:600]}"
+        )
+    text = apispace.pick(result, "text")
+    msg = apispace.pick(result, "msg")
+    series = result.get("series") or []
+    start = apispace.pick(result, "startTime", "start_time")
+    end = apispace.pick(result, "endTime", "end_time")
+
+    lines = [
+        f"{place} 未来 2 小时分钟级降水预报（APISpace）：",
+        f"- 降水结论：{text or '接口未提供'}",
+        f"- 说明：{msg or '接口未提供'}",
+    ]
+    if start or end:
+        lines.append(f"- 预报时段：{start or '?'} ~ {end or '?'}")
+    if isinstance(series, list) and series:
+        preview = "、".join(json.dumps(item, ensure_ascii=False)[:60] for item in series[:5])
+        lines.append(f"- 分时序列（共 {len(series)} 段，展示前 {min(len(series), 5)} 段）：{preview}")
+    else:
+        lines.append("- 分时序列：无（该时段无降水记录）")
+    lines.append(f"- 查询位置：{lonlat_value}")
+
+    label = text + msg
+    has_rain = bool(series) or (
+        any(word in text for word in ("雨", "雪", "雹", "降水")) and "不会" not in label
+    )
+    if has_rain:
+        lines.append(
+            "- 提示：未来 2 小时有降水，需关注井口防洪、排水系统与边坡稳定，"
+            "必要时暂缓露天及受水害威胁区域作业；具体处置条号请调用 knowledge_search 检索规程依据。"
+        )
+    else:
+        lines.append(
+            "- 提示：当前短时无降水，仍应结合 weather_alarm_query 的生效预警"
+            "与 business_query 的井下监测指标综合判断。"
+        )
+    lines.append("- 数据来源：APISpace「分钟级降水预报」接口（公里级 / 分钟级）。")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -392,44 +738,67 @@ def _safety_summary(db: Session, user, mine_id: int | None = None) -> str:
 # ---------------------------------------------------------------------------
 # 统一执行入口：Agent 循环里按模型给出的 name/arguments 调用（A-06 失败兜底）
 # ---------------------------------------------------------------------------
-def call_tool(name: str, arguments: str | dict, user, db: Session) -> tuple[str, list[dict]]:
-    """执行一个工具调用，返回 (给模型的文本结果, 引用列表)。
+def call_tool(name: str, arguments: str | dict, user, db: Session) -> ToolResult:
+    """执行一个工具调用，返回结构化 ToolResult（A-04 / A-06 / A-07）。
 
-    任何异常都转为错误文本回灌给模型，由其决定换工具或如实告知用户，绝不抛 500。
+    流程：解析参数 → Pydantic 强校验 → 角色与实体权限校验 → 真实执行 → 长度截断。
+    任何失败都置 ok=False，错误文本仍回灌给模型由其决定换工具或如实作答；
+    绝不抛 500，也绝不把失败标成成功。
     """
-    citations: list[dict] = []
     try:
         if isinstance(arguments, str):
             args = json.loads(arguments) if arguments.strip() else {}
         else:
             args = dict(arguments or {})
         if not isinstance(args, dict):
-            return "工具参数格式错误：arguments 必须是 JSON 对象。", citations
+            raise ToolError("工具参数格式错误：arguments 必须是 JSON 对象。")
 
+        model_cls = TOOL_ARGS_MODELS.get(name)
+        if model_cls is None:
+            raise ToolError(f"不存在的工具：{name}。可用工具：{', '.join(TOOL_ARGS_MODELS)}")
+        try:
+            validated = model_cls.model_validate(args)
+        except ValidationError as e:
+            raise ToolError(
+                f"工具参数不合法：{_brief_validation(e)}；请按工具 schema 修正后重试"
+            ) from e
+        clean = validated.model_dump(exclude_none=True)
+
+        # A-04：与项目一 REST 路由一致的角色校验，必须发生在真实读库之前
+        check_tool_permission(name, clean, user)
+
+        citations: list[dict] = []
         if name == "knowledge_search":
-            content, citations = _knowledge_search(db, **{
-                "question": str(args.get("question") or ""),
-                "top_k": args.get("top_k", 3),
-            })
+            content, citations = _knowledge_search(db, **clean)
         elif name == "business_query":
-            content = _business_query(
-                db, user,
-                entity=str(args.get("entity") or ""),
-                mine_id=args.get("mine_id"),
-                zone=args.get("zone"),
-                limit=args.get("limit", 5),
-            )
+            content = _business_query(db, user, **clean)
         elif name == "weather_query":
-            content = _weather_query(str(args.get("city") or ""))
+            content = _weather_query(**clean)
+        elif name == "weather_alarm_query":
+            content = _weather_alarm_query(**clean)
+        elif name == "rainfall_nowcast_query":
+            content = _rainfall_nowcast_query(**clean)
         elif name == "safety_summary":
-            content = _safety_summary(db, user, mine_id=args.get("mine_id"))
-        else:
-            return f"不存在的工具：{name}。可用工具：knowledge_search / business_query / weather_query / safety_summary。", citations
-    except TypeError as e:
-        return f"工具参数不合法：{e}", citations
-    except Exception as e:  # noqa: BLE001
-        return f"工具执行失败：{e}。请检查参数后重试，或如实告知用户无法获取该数据。", citations
+            content = _safety_summary(db, user, **clean)
+        else:  # pragma: no cover - TOOL_ARGS_MODELS 已覆盖
+            raise ToolError(f"不存在的工具：{name}")
 
-    if len(content) > MAX_TOOL_RESULT_CHARS:
-        content = content[:MAX_TOOL_RESULT_CHARS] + f"\n…（结果过长已截断，原长 {len(content)} 字符）"
-    return content, citations
+        if len(content) > MAX_TOOL_RESULT_CHARS:
+            content = content[:MAX_TOOL_RESULT_CHARS] + (
+                f"\n…（结果过长已截断，原长 {len(content)} 字符）"
+            )
+        return ToolResult(ok=True, content=content, citations=citations)
+    except ToolError as e:
+        return ToolResult(ok=False, content=str(e), error=str(e))
+    except Exception as e:  # noqa: BLE001
+        msg = f"工具执行失败：{e}。请检查参数后重试，或如实告知用户无法获取该数据。"
+        return ToolResult(ok=False, content=msg, error=msg)
+
+
+def _brief_validation(exc: ValidationError) -> str:
+    """把 Pydantic 校验错误压成一句可读提示（不含堆栈与输入值）。"""
+    parts = []
+    for err in exc.errors()[:3]:
+        loc = ".".join(str(x) for x in err.get("loc", ()))
+        parts.append(f"{loc}: {err.get('msg', '不合法')}")
+    return "；".join(parts)

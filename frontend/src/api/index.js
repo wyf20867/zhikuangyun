@@ -113,6 +113,9 @@ export const agentEvalReview = (id, data) => request.post(`/agent/eval/runs/${id
 // 内置规范条文（只读，32 条基线知识）
 export const agentArticleList = (params) => request.get('/agent/articles', { params })
 
+// Agent 运行记录（A-07）：按用户隔离，普通用户仅本人、admin 全部
+export const agentRuns = (params) => request.get('/agent/agent-runs', { params })
+
 // ========== 模型服务管理 ==========
 export const listProviders = () => request.get('/model-service/providers')
 export const createProvider = (data) => request.post('/model-service/providers', data)
@@ -133,3 +136,7 @@ export const listUsers = (params) => request.get('/system/users', { params })
 export const createUser = (data) => request.post('/system/users', data)
 export const updateUser = (id, data) => request.put(`/system/users/${id}`, data)
 export const deleteUser = (id) => request.delete(`/system/users/${id}`)
+
+// ========== 操作日志（自动生成，只增不改） ==========
+export const operationLogs = (params) => request.get('/logs', { params })
+export const operationLogActions = () => request.get('/logs/actions')

@@ -1,30 +1,31 @@
 """施工规范问答助手 · AI 智能体模式（项目三：Agent 工具调用）
 
 链路（对标验收项 A-01 ~ A-08）：
-- A-01 两个真实工具：knowledge_search（知识库检索）+ business_query（业务数据查询）
+- A-01 六个真实工具：knowledge_search（知识库检索）+ business_query / safety_summary
+  （业务数据）+ 三个外部信息查询工具
 - A-02 模型自主选工具与参数：tools schema 传给 Qwen，tool_choice=auto
 - A-03 多步依赖调用：工具结果回灌 role=tool 消息，模型可继续调用或作答（最多 5 轮）
-- A-04 权限校验：工具执行内走 effective_mine 数据隔离
-- A-05 执行限制：MAX_TOOL_ROUNDS=5 防死循环
-- A-06 失败处理：工具异常转错误文本回灌，接口不 500
-- A-07 运行记录：AgentRun 表落工具调用链；QaLog(source="agent") 入问答历史
+- A-04 参数经 Pydantic 强校验；工具级角色策略与项目一 REST 路由一致 + effective_mine 隔离
+- A-05 执行限制：MAX_TOOL_ROUNDS=5 + AGENT_TOTAL_TIMEOUT 总墙钟上限，达限明确告知用户
+- A-06 失败处理：ToolResult(ok=False) 明确标记失败，连续失败 2 次停止重试，接口不 500
+- A-07 运行记录：AgentRun 落工具调用链、状态、终止原因、耗时，参数脱敏；QaLog 入历史
 - A-08 前序回归：在线/离线问答逻辑未改动，本模块为独立路由
 """
 import asyncio
 import json
 import time
-from typing import Any
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.deps import get_current_user
-from app.core.tools import TOOL_SCHEMAS, call_tool
+from app.core.tools import TOOL_SCHEMAS, ToolResult, call_tool, redact_args
 from app.database import get_db
 from app.models.agent_run import AgentRun
 from app.models.spec import QaLog
 from app.routers.agent_online import (
+    QWEN_TIMEOUT,
     SSE_HEADERS,
     _load_agent_settings,
     _new_client,
@@ -37,26 +38,37 @@ router = APIRouter(prefix="/agent", tags=["施工规范问答助手-智能体模
 
 # A-05 执行限制：工具调用轮数上限（每轮可并行多个工具调用）
 MAX_TOOL_ROUNDS = 5
+# A-05 总墙钟上限（秒）：覆盖全部模型调用与工具执行，避免 5 轮累计拖到十分钟
+AGENT_TOTAL_TIMEOUT = 180
+# A-06 有限重试：同一工具连续失败达到该次数后不再执行，改由模型如实说明
+MAX_CONSECUTIVE_FAILURES = 2
 
 # 思考模式下把工具名翻译成「模型想干什么」，用于前端推理轨迹展示
 _TOOL_PURPOSE = {
     "knowledge_search": "查规范条文依据",
     "business_query": "查平台实时业务数据",
     "weather_query": "查城市实时天气",
+    "weather_alarm_query": "查官方气象灾害预警",
+    "rainfall_nowcast_query": "查未来2小时降水预报",
     "safety_summary": "生成当前安全态势综述",
 }
 
 SYSTEM_PROMPT_AGENT = """你是「智矿云」平台的 AI 智能体，名叫小黄帽，服务煤矿/建筑领域的工程技术人员与安全管理人员。
 
 ## 你的工具
-你可以调用四个工具获取真实信息：
+你可以调用六个工具获取真实信息：
 1. **knowledge_search**：检索本地规范知识库（规程条文+上传资料）。凡涉及规范、条号、阈值、处置措施的问题，必须先调用它获取依据，严禁编造条号。
 2. **business_query**：查询平台业务数据库（未处理报警/最新监测指标/产量计划/井下人员）。凡涉及"当前、最新、今天"等实时数据，必须调用它，不得凭记忆回答。
 3. **weather_query**：查询城市实时天气（Open-Meteo 公共气象服务）。用户问天气、户外作业条件时调用它。
 4. **safety_summary**：汇总当前安全态势快照（未处理报警分级统计、距上次严重报警天数、关键监测指标、产量完成率）。用户问"当前安全态势/要不要撤人/能否作业"时先调用它拿到综合结论；具体处置条号仍需配合 knowledge_search。
+5. **weather_alarm_query**：查询官方气象灾害预警（APISpace 天气预警接口，数据来自国家预警中心，覆盖暴雨/山洪/地质灾害/雷电/大风等）。凡涉及矿井防汛、暴雨停工、边坡与露天作业风险、"有没有预警"时必须调用；weather_query 只给实时气温风力，不能替代预警信号。
+6. **rainfall_nowcast_query**：查询未来 2 小时分钟级/公里级降水预报（APISpace 分钟级降水预报接口：降水结论、说明与分时序列）。凡涉及短时强降水、暴雨何时来、矿井防汛、井口排水、露天作业窗口、要不要暂缓下井时调用；weather_alarm_query 给的是已发布的预警信号，本工具给的是未来 2 小时的降水趋势。
 
 ## 工作方式（重要）
-- 先判断问题需要什么信息：需要规范依据就查知识库，需要实时数据就查业务库，需要整体态势就调 safety_summary，三者都要就**依次调用**（可多轮）。
+- 先判断问题需要什么信息：需要规范依据就查知识库，需要实时数据就查业务库，需要整体态势就调 safety_summary，需要外部预警/降水数据就调 weather_alarm_query / rainfall_nowcast_query / weather_query，多者都要就**依次调用**（可多轮）。
+- 多步任务示例：「暴雨要不要停工」先调 weather_alarm_query 拿预警、rainfall_nowcast_query 看未来 2 小时雨势，再用 knowledge_search 检索停工撤人的规程依据，最后综合三者给结论。
+- 外部工具未配置密钥或调用失败时，如实说明「暂未取到外部数据」，不要说成「无预警/不会下雨」，也不要凭空给出降水结论。
+- 若工具返回「当前角色无权…」，如实告知用户权限不足，不要改用其他工具绕过权限，也不要猜测受保护数据的内容。
 - 拿到工具结果后基于**真实返回内容**作答；工具失败或无数据时如实说明，不要编造。
 - 回答末尾用「参考：《规程名》第X条」标注引用出处（仅限工具真实检索到的条文）。
 
@@ -68,14 +80,17 @@ SYSTEM_PROMPT_AGENT = """你是「智矿云」平台的 AI 智能体，名叫小
 TOOL_RULES_PROMPT = """
 
 ## 可用工具与工作方式（必须遵守）
-你可以调用四个工具：
+你可以调用六个工具：
 1. **knowledge_search**：检索本地规范知识库。凡涉及规范、条号、阈值、处置措施的问题，必须先调用，严禁编造条号。
 2. **business_query**：查询平台业务数据库（未处理报警/最新监测指标/产量计划/井下人员）。凡涉及"当前、最新"等实时数据必须调用。
 3. **weather_query**：查询城市实时天气。用户问天气时必须调用。
 4. **safety_summary**：汇总当前安全态势快照（报警分级、距严重报警天数、关键监测指标、产量完成率）。用户问"整体安全态势/能否作业/是否撤人"时先调用它，再配合 knowledge_search 给处置依据。
+5. **weather_alarm_query**：查询官方气象灾害预警（APISpace / 国家预警中心）。涉及矿井防汛、暴雨停工、边坡与露天作业风险、是否发布预警时必须调用。
+6. **rainfall_nowcast_query**：查询未来 2 小时分钟级降水预报（APISpace）。涉及短时强降水、暴雨来临时间、矿井防汛、露天作业窗口时必须调用。
 
-先判断问题需要什么信息，需要就依次调用（可多轮）；基于工具**真实返回内容**作答，工具失败或无数据时如实说明；回答末尾用「参考：《规程名》第X条」标注真实检索到的出处。
+先判断问题需要什么信息，需要就依次调用（可多轮）；例如暴雨停工问题应先取预警、再看短时雨势、再检索规程依据。基于工具**真实返回内容**作答，工具失败、未配置密钥或无数据时如实说明，不得把失败说成「无预警」或「不会下雨」；回答末尾用「参考：《规程名》第X条」标注真实检索到的出处。
 **严禁标注未经 knowledge_search 实际检索到的条号**——没有检索过知识库就不写「参考：《…》第X条」。
+若工具返回权限不足，如实告知用户，不要绕过权限或改用其他工具推测受保护数据。
 """
 
 
@@ -120,7 +135,7 @@ def _chunk_text(text: str, size: int = 48) -> list[str]:
 
 @router.post("/ask-agent")
 async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """AI 智能体问答：模型自主调用工具（知识检索/业务查询），多轮循环后流式作答"""
+    """AI 智能体问答：模型自主调用工具，多轮循环后流式作答（权限在工具层逐次校验）"""
 
     async def error_stream(message: str):
         yield _sse({"type": "error", "message": message})
@@ -150,21 +165,67 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
 
     async def event_stream():
         answer_text = ""
+        status = "success"
+        termination_reason = "model_done"
+        error_message = ""
+        failure_counts: dict[str, int] = {}
+        blocked_tools: set[str] = set()
+
+        def elapsed_ms() -> int:
+            return int((time.perf_counter() - started) * 1000)
+
+        def remaining() -> float:
+            return AGENT_TOTAL_TIMEOUT - (time.perf_counter() - started)
+
+        async def ask_llm(msgs: list[dict], **kwargs):
+            """单次模型调用同时受单次超时与整条链路总墙钟上限约束（A-05）。"""
+            left = remaining()
+            if left <= 0:
+                raise asyncio.TimeoutError("已达到 Agent 总执行时间上限")
+            return await asyncio.wait_for(
+                client.chat.completions.create(model=provider["model"], messages=msgs, **kwargs),
+                timeout=min(QWEN_TIMEOUT, left),
+            )
+
+        def persist():
+            """A-07 / C-05：成功、失败、超时、达上限、客户端中止一律留痕。"""
+            try:
+                db.add(AgentRun(
+                    user_id=user.id,
+                    question=body.question[:500],
+                    answer=answer_text,
+                    tool_trace=json.dumps(tool_trace, ensure_ascii=False),
+                    tool_rounds=len({t["round"] for t in tool_trace}),
+                    tool_calls=len(tool_trace),
+                    status=status,
+                    termination_reason=termination_reason,
+                    error_message=error_message[:1000] if error_message else None,
+                    elapsed_ms=elapsed_ms(),
+                ))
+                if answer_text:
+                    db.add(QaLog(
+                        user_id=user.id,
+                        question=body.question[:500],
+                        answer=answer_text,
+                        matched=len(all_citations),
+                        source="agent",
+                    ))
+                db.commit()
+            except Exception:  # noqa: BLE001
+                db.rollback()
+
         try:
             # ---- A-02/A-03：ReAct 工具循环 ----
             for round_no in range(1, MAX_TOOL_ROUNDS + 1):
-                resp = await client.chat.completions.create(
-                    model=provider["model"],
-                    messages=messages,
-                    tools=TOOL_SCHEMAS,
-                    tool_choice="auto",
-                    **create_kwargs,
+                if remaining() <= 0:
+                    raise asyncio.TimeoutError("已达到 Agent 总执行时间上限")
+                resp = await ask_llm(
+                    messages, tools=TOOL_SCHEMAS, tool_choice="auto", **create_kwargs
                 )
                 msg = resp.choices[0].message if resp.choices else None
                 if msg is None:
                     raise RuntimeError("模型返回为空")
 
-                # 思维链（若模型返回）：推给前端
                 reasoning = getattr(msg, "reasoning_content", None)
                 if reasoning and thinking:
                     yield _sse({"type": "thinking", "content": reasoning})
@@ -176,9 +237,9 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                             "content": f"第 {round_no} 轮：模型判断信息已足够，不再调用工具，直接组织回答\n",
                         })
                     answer_text = msg.content or ""
+                    termination_reason = "model_done"
                     break
 
-                # 回灌 assistant 的工具调用消息
                 messages.append(_assistant_tool_msg(msg))
                 if thinking:
                     yield _sse({
@@ -186,22 +247,24 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                         "content": f"第 {round_no} 轮：模型决定调用 {len(msg.tool_calls)} 个工具获取事实依据\n",
                     })
 
-                # 逐个执行本轮工具调用（A-04 权限在工具内部校验）
+                # 逐个执行本轮工具调用（A-04 参数与权限校验在 call_tool 内完成）
                 for tc in msg.tool_calls:
                     name = tc.function.name
                     raw_args = tc.function.arguments or "{}"
                     try:
-                        args_summary = json.loads(raw_args) if raw_args.strip() else {}
+                        args_obj = json.loads(raw_args) if raw_args.strip() else {}
                     except json.JSONDecodeError:
-                        args_summary = {}
-                    args_obj = args_summary if isinstance(args_summary, dict) else {}
-                    # 通知前端正在调用工具
+                        args_obj = {}
+                    if not isinstance(args_obj, dict):
+                        args_obj = {}
+                    safe_args = redact_args(args_obj)
+
                     yield _sse({
                         "type": "tool", "round": round_no, "name": name,
-                        "args": args_obj,
+                        "args": safe_args,
                     })
                     if thinking:
-                        arg_txt = json.dumps(args_obj, ensure_ascii=False)[:100]
+                        arg_txt = json.dumps(safe_args, ensure_ascii=False)[:100]
                         purpose = _TOOL_PURPOSE.get(name, "获取信息")
                         yield _sse({
                             "type": "think",
@@ -209,33 +272,70 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                         })
 
                     t0 = time.perf_counter()
-                    result, cites = call_tool(name, raw_args, user, db)
+                    if name in blocked_tools:
+                        result = ToolResult(
+                            ok=False,
+                            content=(
+                                f"工具 {name} 已连续失败 {MAX_CONSECUTIVE_FAILURES} 次，"
+                                "系统已停止重试；请基于已获取的信息作答，或如实告知用户信息不足。"
+                            ),
+                            error="retry_limit",
+                        )
+                    else:
+                        result = call_tool(name, raw_args, user, db)
                     cost_ms = int((time.perf_counter() - t0) * 1000)
-                    all_citations.extend(cites)
-                    ok = not result.startswith(("工具执行失败", "工具参数", "不存在的工具", "未知的业务对象"))
+                    all_citations.extend(result.citations)
+
+                    # A-06：ok 来自执行状态，不再用返回文本前缀猜测
                     tool_trace.append({
-                        "round": round_no, "name": name, "args": args_summary,
-                        "ok": ok, "result_len": len(result),
+                        "round": round_no, "name": name, "args": safe_args,
+                        "ok": result.ok, "cost_ms": cost_ms,
+                        "result_len": len(result.content),
+                        "result_brief": " ".join(result.content.split())[:140],
+                        "error": (result.error or "")[:300],
                     })
+                    if result.ok:
+                        failure_counts[name] = 0
+                    else:
+                        failure_counts[name] = failure_counts.get(name, 0) + 1
+                        if failure_counts[name] >= MAX_CONSECUTIVE_FAILURES and name not in blocked_tools:
+                            blocked_tools.add(name)
+                            yield _sse({
+                                "type": "notice",
+                                "message": (
+                                    f"工具 {name} 已连续失败 {MAX_CONSECUTIVE_FAILURES} 次，"
+                                    "已停止重试，最终回答将如实说明信息不足"
+                                ),
+                            })
                     if thinking:
-                        brief = " ".join(result.split())[:140]
+                        brief = " ".join(result.content.split())[:140]
                         yield _sse({
-                            "type": "tool_result", "ok": ok,
+                            "type": "tool_result", "ok": result.ok,
                             "content": (
-                                f"  {'✓ 成功' if ok else '✗ 失败'}（{cost_ms} ms，共 {len(result)} 字）：{brief}…\n"
+                                f"  {'✓ 成功' if result.ok else '✗ 失败'}（{cost_ms} ms，"
+                                f"共 {len(result.content)} 字）：{brief}…\n"
                             ),
                         })
-                    # A-06：结果（含错误文本）回灌，由模型决定重试或如实作答
-                    messages.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+                    # A-03/A-06：结果（含失败文本）回灌，由模型决定下一步或如实作答
+                    messages.append({
+                        "role": "tool", "tool_call_id": tc.id, "content": result.content,
+                    })
             else:
-                # A-05：达到轮数上限，强制收口作答
+                # A-05：达到轮数上限，明确告知用户后强制收口作答
+                termination_reason = "max_rounds"
+                status = "max_rounds"
+                yield _sse({
+                    "type": "notice",
+                    "message": (
+                        f"已达到最大工具调用轮数（{MAX_TOOL_ROUNDS} 轮），"
+                        "本次回答基于已获取的信息，未继续调用工具"
+                    ),
+                })
                 messages.append({
                     "role": "user",
                     "content": "（系统提示）已达到工具调用轮数上限，请立即基于已获取的信息直接作答，不要再调用工具。",
                 })
-                resp = await client.chat.completions.create(
-                    model=provider["model"], messages=messages, **create_kwargs,
-                )
+                resp = await ask_llm(messages, **create_kwargs)
                 answer_text = (resp.choices[0].message.content or "") if resp.choices else ""
 
             if thinking:
@@ -247,54 +347,45 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                     ),
                 })
 
-            # ---- 流式输出最终回答 ----
             for piece in _chunk_text(answer_text):
                 yield _sse({"type": "answer", "content": piece})
 
-            # 去重引用（同一条文被多轮检索时只留一份）
             uniq: dict[str, dict] = {}
             for c in all_citations:
                 key = f"{c.get('spec')}|{c.get('article_no')}|{c.get('chunk_index')}"
                 uniq.setdefault(key, c)
 
-            # 智能体返回"工具调用轮次/次数"，不返回 RAG 的匹配度（它不是检索链路）
             yield _sse({
                 "type": "done",
                 "tool_rounds": len({t["round"] for t in tool_trace}) or 0,
                 "tool_calls": len(tool_trace),
-                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                "elapsed_ms": elapsed_ms(),
+                "status": status,
+                "termination_reason": termination_reason,
                 "citations": list(uniq.values()),
             })
             yield "data: [DONE]\n\n"
+        except asyncio.CancelledError:
+            status = "failed"
+            termination_reason = "client_abort"
+            error_message = "客户端中止了本次生成"
+            raise
         except asyncio.TimeoutError:
-            yield _sse({"type": "error", "message": "AI 智能体推理超时"})
+            status = "timeout"
+            termination_reason = "timeout"
+            error_message = f"AI 智能体执行超时（总上限 {AGENT_TOTAL_TIMEOUT}s）"
+            yield _sse({"type": "notice", "message": error_message})
+            yield _sse({"type": "error", "message": error_message})
             yield "data: [DONE]\n\n"
-            return
         except Exception as exc:  # noqa: BLE001
-            yield _sse({"type": "error", "message": f"AI 智能体推理失败：{exc}"})
+            status = "failed"
+            termination_reason = "exception"
+            error_message = f"AI 智能体推理失败：{exc}"
+            yield _sse({"type": "notice", "message": error_message})
+            yield _sse({"type": "error", "message": error_message})
             yield "data: [DONE]\n\n"
-            return
-
-        # ---- A-07：运行记录落库（失败不影响回答）----
-        try:
-            db.add(AgentRun(
-                user_id=user.id,
-                question=body.question[:500],
-                answer=answer_text,
-                tool_trace=json.dumps(tool_trace, ensure_ascii=False),
-                tool_rounds=len({t["round"] for t in tool_trace}),
-                elapsed_ms=int((time.perf_counter() - started) * 1000),
-            ))
-            db.add(QaLog(
-                user_id=user.id,
-                question=body.question[:500],
-                answer=answer_text,
-                matched=len(all_citations),
-                source="agent",
-            ))
-            db.commit()
-        except Exception:  # noqa: BLE001
-            db.rollback()
+        finally:
+            persist()
 
     return StreamingResponse(
         event_stream(),
@@ -307,16 +398,15 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
 def list_agent_runs(
     limit: int = 20,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    user=Depends(get_current_user),
 ):
-    """最近的智能体运行记录（工具调用链可追溯，A-07）"""
+    """运行记录（A-07）：普通用户仅可见本人记录，admin 可见全部；参数已在落库时脱敏。"""
     limit = max(1, min(limit, 100))
-    rows = (
-        db.query(AgentRun)
-        .order_by(AgentRun.id.desc())
-        .limit(limit)
-        .all()
-    )
+    q = db.query(AgentRun)
+    if getattr(user, "role", None) != "admin":
+        q = q.filter(AgentRun.user_id == user.id)
+    total = q.count()
+    rows = q.order_by(AgentRun.id.desc()).limit(limit).all()
     items = []
     for r in rows:
         try:
@@ -325,11 +415,16 @@ def list_agent_runs(
             trace = []
         items.append({
             "id": r.id,
+            "user_id": r.user_id,
             "question": r.question,
             "answer": r.answer,
             "tool_trace": trace,
             "tool_rounds": r.tool_rounds,
+            "tool_calls": r.tool_calls,
+            "status": r.status,
+            "termination_reason": r.termination_reason,
+            "error_message": r.error_message,
             "elapsed_ms": r.elapsed_ms,
             "created_at": r.created_at.strftime("%Y-%m-%d %H:%M:%S") if r.created_at else None,
         })
-    return {"code": 0, "message": "ok", "data": {"total": len(items), "list": items}}
+    return {"code": 0, "message": "ok", "data": {"total": total, "list": items}}

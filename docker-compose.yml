@@ -4,23 +4,30 @@ services:
     container_name: zhikuangyun-backend
     ports:
       - "8000:8000"
+    # 全部凭据从 backend/.env 读取（被 .gitignore 与 .dockerignore 排除，不入库不进镜像）。
+    # 首次部署：copy backend/.env.example backend/.env 后自行填写，compose 不内置任何密钥。
+    env_file:
+      - ./backend/.env
+    # 以下仅为容器专用运行参数，不含凭据；优先级高于 env_file
     environment:
       - DATABASE_URL=sqlite:////app/data/zhikuangyun.db
-      # 变量名与 app/config.py 的 Settings 字段保持一致（原 JWT_SECRET 读不到）
-      - JWT_SECRET_KEY=zk-docker-local-secret-2026
-      - JWT_ALGORITHM=HS256
+      - APP_PORT=8000
       - CORS_ORIGINS=http://localhost:8080,http://127.0.0.1:8080
-      - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
-      # 复用宿主机已下载的 bge 向量模型，容器内不再从 HuggingFace 下载
       - EMBED_CACHE_DIR=/app/.model_cache/fastembed
-      - HF_HUB_OFFLINE=1
-      # 运行可观察性（LangSmith）：设置 LANGSMITH_API_KEY 即自动上报工具调用链路
-      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY:-}
-      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT:-智矿云-Agent}
     volumes:
       - backend-data:/app/data
-      - D:/zhikuangyun/.model_cache/fastembed:/app/.model_cache/fastembed:ro
-    restart: always
+      # 命名卷持久化向量模型缓存，首次启动自动下载，重启不再重复下载
+      - embed-cache:/app/.model_cache/fastembed
+      # 可选：复用宿主机已下载的模型缓存（取消注释前请确认目录存在）
+      # - ./.model_cache/fastembed:/app/.model_cache/fastembed:ro
+    # 前端必须等后端真正可响应后再启动，避免首次访问 502
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
 
   frontend:
     build: ./frontend
@@ -28,8 +35,10 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      - backend
-    restart: always
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   backend-data:
+  embed-cache:

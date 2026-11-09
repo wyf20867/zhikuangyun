@@ -6,7 +6,7 @@ import os
 import tempfile
 
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mktemp(suffix='.db')}"
-os.environ.setdefault("JWT_SECRET", "test-secret")
+os.environ.setdefault("JWT_SECRET_KEY", "test-secret-for-pytest-only")
 os.environ.setdefault("JWT_ALGORITHM", "HS256")
 
 import pytest

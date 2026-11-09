@@ -48,6 +48,15 @@
                   </div>
                 </div>
 
+                <!-- A-05/A-06 边界事件：达到轮数上限、超时、停止重试等，用户可见 -->
+                <div
+                  v-if="m.notice"
+                  class="run-notice"
+                  style="margin:6px 0;padding:6px 10px;border-radius:6px;background:#FAEEDA;color:#854F0B;font-size:12px;line-height:1.5"
+                >
+                  提示：{{ m.notice }}
+                </div>
+
                 <div class="bubble-text">
                   {{ m.text }}<span v-if="m.streaming && m.stage !== 'thinking'" class="cursor">|</span>
                 </div>
@@ -1121,23 +1130,30 @@ async function submitOnline(q) {
   }
 }
 
-// 智能体工具名称（三个工具都要有中文名，否则天气会被误标成业务查询）
+// 智能体工具名称（六个工具全部有中文名，避免界面出现原始英文工具名）
 function toolName(name) {
-  if (name === 'knowledge_search') return '知识库检索'
-  if (name === 'weather_query') return '天气查询'
-  if (name === 'business_query') return '业务数据查询'
-  if (name === 'safety_summary') return '安全态势综述'
-  return name || '工具调用'
+  const names = {
+    knowledge_search: '知识库检索',
+    business_query: '业务数据查询',
+    safety_summary: '安全态势综述',
+    weather_query: '天气查询',
+    weather_alarm_query: '气象灾害预警',
+    rainfall_nowcast_query: '短时降水预报',
+  }
+  return names[name] || name || '工具调用'
 }
 
-// 智能体工具调用的参数摘要（展示在工具标签后）
+// 智能体工具调用的参数摘要（展示在工具标签后，参数已由后端脱敏）
 function toolArgsText(t) {
   const a = t.args || {}
   if (t.name === 'knowledge_search') return a.question ? `“${a.question}”` : ''
   const parts = []
   if (a.entity) parts.push(String(a.entity))
   if (a.city) parts.push(String(a.city))
+  if (a.lonlat) parts.push(`经纬度:${a.lonlat}`)
   if (a.zone) parts.push(`区域:${a.zone}`)
+  if (a.mine_id) parts.push(`矿区:${a.mine_id}`)
+  if (a.limit) parts.push(`条数:${a.limit}`)
   return parts.join(' · ')
 }
 
@@ -1244,11 +1260,22 @@ async function submitAgent(q) {
           stage.value = 'answer'
           bot.stage = 'answer'
           enqueueType(bot, 'text', evt.content || '')
+        } else if (evt.type === 'notice') {
+          // A-05/A-06：达到轮数上限、连续失败停止重试等边界必须明确告知用户
+          const msg = evt.message || '执行受限'
+          bot.notice = msg
+          ElMessage.warning(msg)
+          if (deepThink.value) {
+            if (bot.thinking === null) bot.thinking = ''
+            bot.thinking += `\n[系统提示] ${msg}\n`
+          }
         } else if (evt.type === 'done') {
           // 智能体是工具调用，不产生 RAG 的"匹配度"，只记工具轮次与引用。
           // 耗时不在这里定格：打字机还在逐字输出，计时须与流式输出同步继续。
           bot.tool_rounds = evt.tool_rounds
           bot.tool_calls = evt.tool_calls
+          bot.run_status = evt.status
+          bot.termination_reason = evt.termination_reason
           if (evt.citations && evt.citations.length) bot.citations = evt.citations
         } else if (evt.type === 'error') {
           gotError = true

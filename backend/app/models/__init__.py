@@ -13,6 +13,7 @@ from app.models.spec_doc import SpecDocument, SpecChunk, SpecChunkVec
 from app.models.eval_log import EvalRun, EvalReview, EvalCase
 from app.models.agent_run import AgentRun
 from app.models.model_service import ModelProvider, AgentSetting
+from app.models.operation_log import OperationLog
 
 __all__ = [
     "User", "Mine", "SafetyMetric", "PersonnelTrack",
@@ -22,4 +23,5 @@ __all__ = [
     "EvalRun", "EvalReview", "EvalCase",
     "AgentRun",
     "ModelProvider", "AgentSetting",
+    "OperationLog",
 ]

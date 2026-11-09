@@ -3,7 +3,8 @@
 设计原则：
 - 只在环境变量配置了 LANGSMITH_API_KEY（或 LANGCHAIN_API_KEY）时才真正上报；
 - 未配置或 langsmith 不可用时，`observe` 退化为空装饰器，业务零侵入、不报错、不影响离线运行；
-- 通过 `args_to_ignore` 屏蔽 ORM 对象（db / user）等不可序列化参数，只记录工具名、入参、结果、耗时与状态。
+- 工具的入参脱敏以 `AgentRun.tool_trace` 的 redact_args 为准（落库与 SSE 都生效）；
+  LangSmith 为可选旁路追踪，未配置密钥时不影响任何业务。
 
 用法：在工具函数上
     @observe(name="knowledge_search", run_type="retriever", args_to_ignore=["db"])
@@ -64,8 +65,12 @@ _load()
 def observe(name: str | None = None, run_type: str = "tool", **trace_kwargs):
     """装饰器工厂：启用时包裹为 LangSmith run，禁用时原样返回函数。
 
-    trace_kwargs 透传给 langsmith.traceable，常用：args_to_ignore=["db","user"]。
+    工具函数上约定用 args_to_ignore 标注不可序列化的 ORM 参数，但新版
+    langsmith.traceable 不识别该参数（会发出 DeprecationWarning 并忽略）。
+    这里先剔除它，避免噪音；真正的入参脱敏由 AgentRun.tool_trace 的
+    redact_args 在落库与 SSE 两侧统一保证。
     """
+    trace_kwargs.pop("args_to_ignore", None)
 
     def deco(func):
         if _real_traceable is not None:
