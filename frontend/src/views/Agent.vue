@@ -29,8 +29,49 @@
                       <el-icon class="tool-ico"><SetUp /></el-icon>
                       {{ toolName(t.name) }}
                     </span>
+                    <span v-if="t.source === 'mcp'" class="mcp-mini-tag">MCP</span>
                     <span class="tool-args muted">{{ toolArgsText(t) }}</span>
                   </div>
+                </div>
+
+                <!-- 执行过程：从发问到正文出现之前始终有内容，避免等待期只剩一个空白气泡。
+                     无论「思考模式」是否开启都会显示；开启时额外附上模型最新推理。 -->
+                <div
+                  v-if="m.role !== 'user' && m.mode === 'agent' && m.progress && m.progress.length && m.streaming"
+                  class="run-progress"
+                >
+                  <div class="run-progress-head">
+                    <span v-if="m.stage === 'thinking'" class="run-pulse"></span>
+                    <span class="run-progress-hint">{{ m.progressHint || '正在处理…' }}</span>
+                    <span v-if="m.tools && m.tools.length" class="run-progress-count">
+                      已调用 {{ m.tools.length }} 次
+                    </span>
+                  </div>
+                  <div class="run-progress-list">
+                    <div
+                      v-for="(p, pi) in m.progress"
+                      :key="pi"
+                      class="run-progress-line"
+                      :class="'rp-' + p.state"
+                    >
+                      <span class="rp-mark">{{ progressMark(p.state) }}</span>
+                      <span class="rp-text">{{ p.text }}</span>
+                    </div>
+                  </div>
+                  <div
+                    v-if="m.stage === 'thinking' && (m.reasoning || m.thinking)"
+                    class="run-progress-latest"
+                  >
+                    <span class="rp-latest-label">模型正在想</span>{{ latestThinking(m.reasoning || m.thinking) }}
+                  </div>
+                </div>
+
+                <!-- 兜底：离线/在线等非智能体链路等待时也不留空白 -->
+                <div
+                  v-if="m.role !== 'user' && m.streaming && !m.text && !(m.progress && m.progress.length)"
+                  class="run-waiting"
+                >
+                  <span class="run-pulse"></span>{{ waitHint(m) }}
                 </div>
 
                 <!-- 思考过程（在线模式） -->
@@ -57,17 +98,23 @@
                   提示：{{ m.notice }}
                 </div>
 
-                <div class="bubble-text">
-                  {{ m.text }}<span v-if="m.streaming && m.stage !== 'thinking'" class="cursor">|</span>
+                <!-- 思考阶段正文为空时不渲染这个空气泡，改由上方执行过程区占位 -->
+                <div v-if="m.text || (m.streaming && m.stage === 'answer')" class="bubble-text">
+                  {{ toPlainText(m.text) }}<span v-if="m.streaming && m.stage !== 'thinking'" class="cursor">|</span>
                 </div>
 
-                <!-- 引用来源：离线/在线均展示（在线引用由后端随 done 事件返回） -->
+                <!-- 引用来源：默认折叠，点标题展开（在线引用由后端随 done 事件返回） -->
                 <div v-if="m.citations && m.citations.length" class="citations">
-                  <div class="citations-title">
+                  <div class="citations-head" @click="toggleCitations(m)">
+                    <el-icon class="citations-arrow">
+                      <component :is="m.citeOpen ? 'ArrowDown' : 'ArrowRight'" />
+                    </el-icon>
                     <el-icon><Reading /></el-icon>
                     <span>引用来源</span>
+                    <span class="cite-count">{{ m.citations.length }} 条</span>
+                    <span class="cite-toggle">{{ m.citeOpen ? '收起' : '展开' }}</span>
                   </div>
-                  <div class="cite-links">
+                  <div v-show="m.citeOpen" class="cite-links">
                     <el-link
                       v-for="c in m.citations"
                       :key="c.id"
@@ -173,7 +220,12 @@
                 @change="onDeepThinkChange"
               />
             </el-tooltip>
-            <span class="save-tip muted">RAG 知识检索 + 业务工具 · 回车发送</span>
+            <el-tooltip placement="top" content="本地工具层：进程内直接调用；MCP 工具源：经 initialize → tools/list → tools/call 调用同一批工具">
+              <el-select v-model="toolSource" size="small" class="source-select" :disabled="streaming">
+                <el-option label="本地工具层" value="local" />
+                <el-option label="MCP 工具源" value="mcp" />
+              </el-select>
+            </el-tooltip>
             <div class="composer-btns">
               <el-button v-if="streaming" size="small" type="danger" plain :icon="VideoPause" @click="stopGenerate">
                 停止生成
@@ -447,6 +499,8 @@ const aiAvailable = ref(false)
 const stage = ref('thinking')
 // 深度思考开关：关闭后不展示思维链，正文直接流式输出（选择记在本地，刷新后保留）
 const deepThink = ref(localStorage.getItem('zk_deep_think') !== '0')
+// 工具来源：默认 local（项目三 A-01~A-08 原链路）；mcp 走标准协议握手
+const toolSource = ref('local')
 function onDeepThinkChange(v) {
   localStorage.setItem('zk_deep_think', v ? '1' : '0')
 }
@@ -591,8 +645,8 @@ function loadMessages(_m) {
     if (!raw) return null
     const list = JSON.parse(raw)
     if (!Array.isArray(list) || !list.length) return null
-    // 恢复时清除流式状态，避免出现残留光标
-    return list.map((x) => ({ ...x, streaming: false }))
+    // 恢复时清除流式状态，避免出现残留光标；引用来源一律回到默认折叠
+    return list.map((x) => ({ ...x, streaming: false, citeOpen: false }))
   } catch (err) {
     return null
   }
@@ -767,11 +821,15 @@ let controller = null
  */
 let typeTimer = null
 const typeQueue = []
+let pendingChars = 0 // 队列里还没渲染的字数，用于自适应提速
 const TYPE_SPEED = 16 // 帧间隔(ms)，越小越快
 
 // field=目标字段(text/thinking)，step=每帧输出字数（思考链快一点，正文逐字）
 function enqueueType(msg, field, chunk, step = 1) {
   if (!chunk) return
+  // 目标字段初始为 null（关闭深度思考）时先初始化，避免 null += 字符串
+  if (msg[field] === null || msg[field] === undefined) msg[field] = ''
+  pendingChars += chunk.length
   typeQueue.push({ msg, field, content: chunk, step })
   if (typeTimer) return
   typeTimer = setInterval(() => {
@@ -781,11 +839,25 @@ function enqueueType(msg, field, chunk, step = 1) {
       typeTimer = null
       return
     }
-    head.msg[head.field] += head.content.slice(0, head.step)
-    head.content = head.content.slice(head.step)
+    // 后端逐 token 实时推送时积压很小 → 保持原速跟随生成；
+    // 整段答案一次性到齐时积压大 → 平滑提速，避免结束后还要慢吞吞补播几十秒。
+    const boost = Math.min(12, Math.max(1, Math.ceil(pendingChars / 240)))
+    const size = head.step * boost
+    const take = head.content.slice(0, size)
+    head.msg[head.field] += take
+    head.content = head.content.slice(size)
+    pendingChars -= take.length
     if (!head.content.length) typeQueue.shift()
     scrollToBottom()
   }, TYPE_SPEED)
+}
+
+// 思考/推理轨迹也进同一条打字机队列：后端逐 token 推来的思维链匀速渲染，
+// 不再出现「等几十秒 → 一整段突然弹出」。队列与正文共用，顺序天然一致。
+function enqueueThinking(msg, chunk, step = 5) {
+  if (!chunk) return
+  if (msg.thinking === null || msg.thinking === undefined) msg.thinking = ''
+  enqueueType(msg, 'thinking', chunk, step)
 }
 
 // 立即停止打字机并丢弃未渲染的片段（停止生成 / 出错时用）
@@ -795,6 +867,7 @@ function stopTypeQueue() {
     typeTimer = null
   }
   typeQueue.length = 0
+  pendingChars = 0
 }
 
 // 等待队列播完（结束流时调用，避免文字还在跳光标就消失）
@@ -841,6 +914,36 @@ const healthTag = computed(() => {
   return { type: 'info', text: '未检测' }
 })
 
+// 模型回答常带 Markdown 标记（**加粗**、### 标题、表格竖线…），气泡里原样显示不好看。
+// 只做显示层清洗：messages 里的原始文本仍用于多轮上下文、会话保存，不受影响。
+const plainTextCache = new Map()
+function toPlainText(text) {
+  if (!text) return ''
+  const raw = String(text)
+  if (plainTextCache.has(raw)) return plainTextCache.get(raw)
+  let s = raw
+  s = s.replace(/^\s*```[^\n]*$/gm, '')                    // 代码块围栏行
+  s = s.replace(/^\s{0,3}#{1,6}\s*/gm, '')                 // 标题
+  s = s.replace(/^\s{0,3}>\s?/gm, '')                      // 引用
+  s = s.replace(/^\s{0,3}([-*_])(\s*\1){2,}\s*$/gm, '')    // 分隔线
+  s = s.replace(/^\s*\|[\s:|-]+\|\s*$/gm, '')              // 表格分隔行
+  s = s.replace(/^[ \t]*\|[ \t]*/gm, '').replace(/[ \t]*\|[ \t]*$/gm, '')  // 表格行首/行尾竖线
+  s = s.replace(/\|/g, '  ')                               // 表格列分隔
+  s = s.replace(/^(\s*)[-*+]\s+/gm, '$1· ')                // 无序列表
+  s = s.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')           // 图片
+  s = s.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')            // 链接
+  s = s.replace(/\*\*\*([^*]+?)\*\*\*/g, '$1')
+  s = s.replace(/\*\*([^*]+?)\*\*/g, '$1')
+  s = s.replace(/__([^_]+?)__/g, '$1')
+  s = s.replace(/`([^`\n]+)`/g, '$1')                      // 行内代码
+  // 流式逐 token 时标记常还没闭合，兜底删掉落单的 ** / __ / `，避免中途闪出符号
+  s = s.replace(/\*\*/g, '').replace(/__/g, '').replace(/`/g, '')
+  s = s.replace(/\n{3,}/g, '\n\n')                         // 压缩连续空行
+  plainTextCache.set(raw, s)
+  if (plainTextCache.size > 120) plainTextCache.delete(plainTextCache.keys().next().value)
+  return s
+}
+
 function confText(c) {
   return ({ high: '高', medium: '中', low: '低' })[c] || '低'
 }
@@ -885,6 +988,12 @@ function deleteMessage(i) {
 
 function toggleThinking(m) {
   m.thinkingExpanded = !m.thinkingExpanded
+}
+
+// 引用来源默认折叠：只在当前会话内存里记住展开状态，不写 localStorage，
+// 刷新或切页面回来后仍是折叠，避免长列表把回答挤到屏幕外。
+function toggleCitations(m) {
+  m.citeOpen = !m.citeOpen
 }
 
 // 是否自动跟随底部：用户往上翻看历史时置 false，新内容不再强行把视图拽回底部
@@ -990,6 +1099,7 @@ async function submitOffline(q) {
       role: 'assistant',
       text: d.answer || '暂无结果',
       citations: d.citations || [],
+      citeOpen: false,
       confidence: d.confidence,
       elapsed_ms: d.elapsed_ms,
       mode: 'offline',
@@ -1021,6 +1131,7 @@ async function submitOnline(q) {
     thinkingExpanded: true,
     thinkingElapsed: 0,
     citations: [],
+    citeOpen: false,
     confidence: null,
     mode: 'online',
     streaming: true,
@@ -1130,6 +1241,41 @@ async function submitOnline(q) {
   }
 }
 
+// ---------- 等待阶段的「执行过程」展示 ----------
+// 第一轮 LLM 返回前后端不会推任何 SSE 事件，这段时间最容易只剩一个空白气泡。
+// 因此气泡一创建就带一行状态，之后每个事件都把过程往前推一步。
+function progressMark(state) {
+  if (state === 'running') return '⋯'
+  if (state === 'done') return '✓'
+  if (state === 'fail') return '✗'
+  return '!'
+}
+
+function latestThinking(text) {
+  const lines = String(text || '').split('\n').map((s) => s.trim()).filter(Boolean)
+  const last = lines[lines.length - 1] || ''
+  return last.length > 180 ? `${last.slice(0, 180)}…` : last
+}
+
+function waitHint(m) {
+  if (m.mode === 'offline' || m.used_vector !== undefined) return '正在检索本地知识库并组织回答…'
+  if (m.mode === 'online') return '正在生成回答…'
+  return '正在处理你的问题…'
+}
+
+function markProgressDone(bot) {
+  const last = bot.progress?.[bot.progress.length - 1]
+  if (last && last.state === 'running') last.state = 'done'
+}
+
+function pushProgress(bot, text, state = 'done') {
+  if (!bot.progress) return
+  markProgressDone(bot)
+  bot.progress.push({ text, state })
+  // 复杂任务可能调很多次工具，只保留最近 12 行防止气泡被撑爆
+  if (bot.progress.length > 12) bot.progress.splice(0, bot.progress.length - 12)
+}
+
 // 智能体工具名称（六个工具全部有中文名，避免界面出现原始英文工具名）
 function toolName(name) {
   const names = {
@@ -1168,7 +1314,13 @@ async function submitAgent(q) {
     thinkingElapsed: 0,
     startedAt: Date.now(),
     tools: [], // 工具调用步骤：[{round, name, args}]
+    // 等待期的实时执行过程：[{text, state}]；state = running / done / fail / warn
+    progress: [{ text: '接收问题，等待模型决定是否需要调用工具', state: 'running' }],
+    progressHint: '正在理解问题并选择工具…',
+    // 模型自带的思维链（reasoning_content）：两种模式都收集，用于等待期展示「在想什么」
+    reasoning: '',
     citations: [],
+    citeOpen: false,
     confidence: null,
     mode: 'agent',
     streaming: true,
@@ -1209,6 +1361,8 @@ async function submitAgent(q) {
         question: q,
         history: buildHistory(),
         mode: deepThink.value ? 'thinking' : 'quick',
+        tool_source: toolSource.value,
+        mcp_transport: 'inprocess',
       }),
       signal: controller.signal,
     })
@@ -1240,23 +1394,60 @@ async function submitAgent(q) {
         if (deepThink.value && bot.startedAt) {
           bot.thinkingElapsed = (Date.now() - bot.startedAt) / 1000
         }
-        if (evt.type === 'tool') {
-          // 模型发起了工具调用：展示步骤，阶段保持在"调用工具"
-          bot.tools.push({ round: evt.round, name: evt.name, args: evt.args || {} })
+        if (evt.type === 'mcp') {
+          // MCP 握手完成：把协议版本、传输与发现的工具数写进执行过程
+          pushProgress(
+            bot,
+            `MCP 握手完成 · ${evt.protocol_version} · ${evt.transport} · tools/list 发现 ${(evt.tools || []).length} 个工具`,
+            'done',
+          )
+          bot.progressHint = `工具经 MCP（${evt.transport}）调用…`
+        } else if (evt.type === 'tool') {
+          // 模型发起了工具调用：展示步骤，并把执行过程往前推一步
+          const args = evt.args || {}
+          bot.tools.push({ round: evt.round, name: evt.name, args, source: evt.source })
+          const detail = toolArgsText({ name: evt.name, args })
+          pushProgress(
+            bot,
+            `第 ${evt.round} 轮 · 调用「${toolName(evt.name)}」${detail ? ` · ${detail}` : ''}`,
+            'running',
+          )
+          bot.progressHint = `正在执行「${toolName(evt.name)}」…`
         } else if (evt.type === 'think' || evt.type === 'tool_result') {
-          // 思考模式：追加模型的决策说明 / 工具返回结果摘要
-          if (deepThink.value) {
-            if (bot.thinking === null) bot.thinking = ''
-            bot.thinking += evt.content || ''
+          // 思考模式：决策说明 / 工具返回摘要同样匀速渲染，避免整段蹦出
+          if (deepThink.value) enqueueThinking(bot, evt.content || '')
+          if (evt.type === 'tool_result') {
+            const last = bot.progress[bot.progress.length - 1]
+            if (last) {
+              last.state = evt.ok ? 'done' : 'fail'
+              const brief = String(evt.content || '').trim().replace(/\s+/g, ' ').slice(0, 56)
+              if (brief) last.text += ` · ${brief}`
+            }
+            bot.progressHint = evt.ok
+              ? '工具已返回结果，正在判断是否需要继续调用…'
+              : '该工具未成功，正在按失败信息处理…'
+          } else {
+            const brief = String(evt.content || '').trim().split('\n')[0].slice(0, 60)
+            if (brief) bot.progressHint = brief
           }
         } else if (evt.type === 'thinking') {
-          // 模型自带的思维链（若服务商返回 reasoning_content）
+          // 模型自带的思维链（若服务商返回 reasoning_content）：
+          // 两种模式都收集，等待期直接展示；思考模式额外写入完整推理轨迹框。
+          const piece = evt.content || ''
+          bot.reasoning = (bot.reasoning || '') + piece
+          stage.value = 'thinking'
           if (deepThink.value) {
-            if (bot.thinking === null) bot.thinking = ''
             bot.stage = 'thinking'
-            bot.thinking += evt.content || ''
+            enqueueThinking(bot, piece)
           }
+          // 等待期摘要跟随最新一句推理实时滚动，而不是等整段结束才更新
+          const latest = String(bot.reasoning).trim().replace(/\s+/g, ' ').slice(-48)
+          bot.progressHint = latest ? `模型正在想：${latest}…` : '模型正在逐步推理…'
         } else if (evt.type === 'answer') {
+          if (bot.stage !== 'answer') {
+            markProgressDone(bot)
+            bot.progressHint = '依据已就绪，正在生成回答…'
+          }
           stage.value = 'answer'
           bot.stage = 'answer'
           enqueueType(bot, 'text', evt.content || '')
@@ -1265,13 +1456,13 @@ async function submitAgent(q) {
           const msg = evt.message || '执行受限'
           bot.notice = msg
           ElMessage.warning(msg)
-          if (deepThink.value) {
-            if (bot.thinking === null) bot.thinking = ''
-            bot.thinking += `\n[系统提示] ${msg}\n`
-          }
+          pushProgress(bot, `[系统提示] ${msg}`, 'warn')
+          bot.progressHint = '执行受限，正在收口回答…'
+          if (deepThink.value) enqueueThinking(bot, `\n[系统提示] ${msg}\n`)
         } else if (evt.type === 'done') {
           // 智能体是工具调用，不产生 RAG 的"匹配度"，只记工具轮次与引用。
           // 耗时不在这里定格：打字机还在逐字输出，计时须与流式输出同步继续。
+          markProgressDone(bot)
           bot.tool_rounds = evt.tool_rounds
           bot.tool_calls = evt.tool_calls
           bot.run_status = evt.status
@@ -1286,6 +1477,8 @@ async function submitAgent(q) {
             needFallback = true
           } else {
             ElMessage.error(emsg)
+            pushProgress(bot, `执行中断：${emsg}`, 'fail')
+            bot.progressHint = '执行中断'
             if (!bot.text) bot.text = `抱歉，${emsg}。`
           }
         }
@@ -1296,8 +1489,12 @@ async function submitAgent(q) {
     if (err.name !== 'AbortError') {
       gotError = true
       ElMessage.error('AI 智能体问答失败，请检查网络或模型配置')
+      pushProgress(bot, '请求失败，问答中断', 'fail')
+      bot.progressHint = '执行中断'
       if (!bot.text) bot.text = '抱歉，AI 智能体问答失败，请检查网络或模型配置。'
     } else {
+      pushProgress(bot, '已手动停止生成', 'warn')
+      bot.progressHint = '已停止'
       bot.text = bot.text ? `${bot.text}\n\n（已停止生成）` : '（已停止生成）'
     }
   } finally {
@@ -1563,6 +1760,11 @@ onMounted(() => {
   padding: 16px;
 }
 /* 快速回答 / 思考模式开关：放在输入区底栏左侧 */
+.source-select { width: 132px; flex: none; }
+.mcp-mini-tag {
+  font-size: 10px; line-height: 18px; padding: 0 6px; border-radius: 4px;
+  background: #eef4ff; color: #4f7cff; border: 1px solid #d9e6ff; flex: none;
+}
 .think-switch {
   flex: 0 0 auto;
   margin-right: 10px;
@@ -2102,6 +2304,102 @@ onMounted(() => {
   margin-top: 6px;
   color: #3c5871;
 }
+/* 等待期执行过程：气泡一创建就可见，随 SSE 事件逐行推进，避免只剩空白胶囊 */
+.run-progress {
+  background: #f7fafd;
+  border: 1px solid #e2edf7;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.run-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: #27587f;
+}
+.run-progress-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-progress-count {
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: #7c98b3;
+}
+.run-pulse {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2f7de1;
+  animation: rp-pulse 1.4s ease-out infinite;
+}
+@keyframes rp-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(47, 125, 225, .38); opacity: 1; }
+  70%  { box-shadow: 0 0 0 7px rgba(47, 125, 225, 0); opacity: .75; }
+  100% { box-shadow: 0 0 0 0 rgba(47, 125, 225, 0); opacity: 1; }
+}
+.run-progress-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+.run-progress-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #4b5563;
+  line-height: 1.6;
+}
+.rp-mark {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: #2f7de1;
+}
+.rp-text { flex: 1; min-width: 0; word-break: break-word; }
+.rp-running .rp-text { color: #27587f; }
+.rp-done .rp-mark { color: #22a06b; }
+.rp-fail .rp-mark, .rp-warn .rp-mark { color: #d97706; }
+.rp-fail .rp-text, .rp-warn .rp-text { color: #854f0b; }
+.run-progress-latest {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #dce9f5;
+  color: #3c5871;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.rp-latest-label {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #e6f0fa;
+  color: #27587f;
+  font-size: 11px;
+}
+.run-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #5b87ae;
+  font-size: 13px;
+  line-height: 1.7;
+}
 /* 流式光标 */
 .cursor {
   display: inline-block;
@@ -2146,26 +2444,47 @@ onMounted(() => {
   color: #86909c;
   font-size: 12px;
 }
-/* 引用卡片 */
+/* 引用卡片：默认折叠，点标题展开 */
 .citations {
   margin-top: 12px;
   border-top: 1px dashed #dcdfe6;
-  padding-top: 10px;
+  padding-top: 8px;
 }
-.citations-title {
+.citations-head {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 2px 0;
   font-size: 13px;
   font-weight: 600;
   color: #6b7280;
-  margin-bottom: 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: color .2s;
+}
+.citations-head:hover { color: #27587f; }
+.citations-arrow { font-size: 12px; }
+.cite-count {
+  font-size: 12px;
+  font-weight: 400;
+  color: #86909c;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 0 7px;
+  line-height: 18px;
+}
+.cite-toggle {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: #5b87ae;
 }
 /* 引用来源：链接形式 */
 .cite-links {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
+  margin-top: 8px;
 }
 .cite-link {
   font-size: 13px;
@@ -2211,9 +2530,6 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 10px;
-}
-.save-tip {
-  margin-right: auto;
 }
 /* 实时计时的秒数用等宽数字，跳动时不左右抖动 */
 .elapsed-text, .thinking-cost {
@@ -2389,6 +2705,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  margin-left: auto;
 }
 .send-btn {
   width: 38px;

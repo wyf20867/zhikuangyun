@@ -17,6 +17,11 @@ export const listMetrics = (params) => request.get('/safety/metrics', { params }
 export const createMetric = (data) => request.post('/safety/metrics', data)
 export const updateMetric = (id, data) => request.put(`/safety/metrics/${id}`, data)
 export const deleteMetric = (id) => request.delete(`/safety/metrics/${id}`)
+// 每日自动刷新状态 / 刷新数据。
+// 不带 force = 幂等刷新（当天已有批次就跳过，不新增记录）；force=true 显式生成一批，仅 admin。
+export const safetyRefreshStatus = () => request.get('/safety/refresh-status', { silent: true })
+export const safetyRefreshNow = (force = false) =>
+  request.post('/safety/refresh', null, { params: force ? { force: true } : {} })
 
 // ========== 人员定位 ==========
 export const personnelCheckin = (data) => request.post('/personnel/checkin', data)
@@ -113,8 +118,9 @@ export const agentEvalReview = (id, data) => request.post(`/agent/eval/runs/${id
 // 内置规范条文（只读，32 条基线知识）
 export const agentArticleList = (params) => request.get('/agent/articles', { params })
 
-// Agent 运行记录（A-07）：按用户隔离，普通用户仅本人、admin 全部
-export const agentRuns = (params) => request.get('/agent/agent-runs', { params })
+// 多智能体协同研判（扩展能力）：SSE 主接口走 fetch，这里只提供运行记录查询
+export const multiAgentRuns = (params) => request.get('/agent/multi/runs', { params })
+export const multiAgentRunDetail = (id) => request.get(`/agent/multi/runs/${id}`)
 
 // ========== 模型服务管理 ==========
 export const listProviders = () => request.get('/model-service/providers')
@@ -126,6 +132,14 @@ export const testProvider = (id) => request.post(`/model-service/providers/${id}
 export const vendorPresets = () => request.get('/model-service/vendors')
 export const getAgentSettings = () => request.get('/model-service/settings')
 export const updateAgentSettings = (data) => request.put('/model-service/settings', data)
+
+// ========== MCP 协议服务 ==========
+export const mcpStatus = () => request.get('/mcp/status')
+export const mcpMeta = () => request.get('/mcp/meta')
+export const mcpInvoke = (data) => request.post('/mcp/invoke', data)
+export const mcpReadResource = (uri) => request.post('/mcp/resources/read', { uri })
+export const mcpGetPrompt = (data) => request.post('/mcp/prompts/get', data)
+export const mcpTrace = (params) => request.get('/mcp/trace', { params })
 
 // ========== 系统管理 ==========
 export const listMines = (params) => request.get('/system/mines', { params })
@@ -140,3 +154,5 @@ export const deleteUser = (id) => request.delete(`/system/users/${id}`)
 // ========== 操作日志（自动生成，只增不改） ==========
 export const operationLogs = (params) => request.get('/logs', { params })
 export const operationLogActions = () => request.get('/logs/actions')
+// 候选值是锦上添花：接口不存在/失败时静默降级为纯手输搜索，不要弹一个没头没尾的错误提示
+export const operationLogSuggest = () => request.get('/logs/suggest', { silent: true })

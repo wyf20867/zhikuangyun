@@ -135,16 +135,57 @@
           <span><el-icon><DataLine /></el-icon> 监测数据管理</span>
           <div class="header-ops">
             <el-tag type="info" size="small">共 {{ mTotal }} 条</el-tag>
-            <el-button type="primary" size="small" :icon="Plus" @click="openMetricForm()">新增记录</el-button>
+            <el-tag v-if="refreshStatus.enabled" type="success" size="small" effect="plain">
+              每日 {{ refreshStatus.refresh_time }} 自动刷新
+            </el-tag>
+            <el-tag v-else type="info" size="small" effect="plain">自动刷新已关闭</el-tag>
+            <el-button
+              size="small"
+              :icon="Refresh"
+              :loading="refreshing"
+              @click="onRefreshNow"
+            >刷新数据</el-button>
+            <el-button
+              v-if="auth.role === 'admin'"
+              size="small"
+              plain
+              :icon="RefreshRight"
+              :loading="generating"
+              @click="onGenerateBatch"
+            >生成一批（+{{ refreshStatus.batch_size }}）</el-button>
           </div>
         </div>
       </template>
+      <div class="refresh-bar">
+        <el-icon><Timer /></el-icon>
+        <span>
+          每天 {{ refreshStatus.refresh_time }} 自动生成 {{ refreshStatus.batch_size }} 条，其中
+          {{ refreshStatus.alert_batch_size }} 条为超限数据并同步生成未处理报警；
+          「刷新数据」只重载列表并补跑当日缺失批次，不会重复新增；
+          全库上限 {{ refreshStatus.max_rows }} 条、自动报警上限 {{ refreshStatus.alert_max_rows }} 条，超出自动删除时间最旧的记录。
+        </span>
+        <span class="refresh-meta">
+          当前 {{ refreshStatus.current_rows || 0 }} / {{ refreshStatus.max_rows }} 条 ·
+          自动生成 {{ refreshStatus.auto_rows || 0 }} 条 ·
+          自动报警 {{ refreshStatus.auto_alert_rows || 0 }} 条 ·
+          今日已生成 {{ refreshStatus.today_batches || 0 }} 批 ·
+          上次{{ refreshStatus.last_refresh?.run_type === 'auto' ? '自动' : '手动' }} {{ refreshStatus.last_refresh?.executed_at || '暂无' }} ·
+          下次自动 {{ refreshStatus.next_refresh_at || '未开启' }}
+        </span>
+      </div>
       <el-table v-loading="mLoading" :data="metricList" stripe border empty-text="暂无监测数据">
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="zone_code" label="区域" min-width="110" />
         <el-table-column prop="metric_type" label="指标" min-width="110" />
         <el-table-column prop="metric_value" label="数值" min-width="110" />
         <el-table-column prop="unit" label="单位" min-width="90" />
+        <el-table-column label="来源" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.source === 'auto' ? 'success' : 'info'" size="small" effect="plain">
+              {{ row.source === 'auto' ? '自动' : '手动' }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="collect_time" label="采集时间" min-width="180" />
         <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
@@ -174,8 +215,8 @@
       </div>
     </el-card>
 
-    <!-- 新增/编辑监测记录 -->
-    <el-dialog v-model="metricVisible" :title="metricForm.id ? '编辑监测记录' : '新增监测记录'" width="440px">
+    <!-- 编辑监测记录 -->
+    <el-dialog v-model="metricVisible" title="编辑监测记录" width="440px">
       <el-form ref="metricFormRef" :model="metricForm" :rules="metricRules" label-width="90px">
         <el-form-item label="区域" prop="zone_code">
           <el-select
@@ -261,9 +302,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Refresh, Plus } from '@element-plus/icons-vue'
+import { Search, Refresh, RefreshRight, Timer } from '@element-plus/icons-vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -271,8 +312,9 @@ import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import {
   safetyOverview, safetyAlerts, handleAlert,
-  listMetrics, createMetric, updateMetric, deleteMetric,
+  listMetrics, updateMetric, deleteMetric,
   updateAlert, deleteAlert, personnelZones,
+  safetyRefreshStatus, safetyRefreshNow,
 } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 
@@ -473,6 +515,92 @@ async function onAlertDelete(row) {
   }
 }
 
+// ============ 每日自动刷新状态 ============
+// 后端每天定点生成一批监测数据，并把全库记录裁到 3000 条以内。
+// 页面每 60 秒静默查一次状态；若上次刷新时间或记录数变了，再静默重载数据。
+const POLL_MS = 60 * 1000
+const refreshStatus = ref({
+  enabled: true, refresh_time: '00:05', batch_size: 40, max_rows: 3000,
+  alert_batch_size: 3, alert_max_rows: 200, auto_alert_rows: 0,
+  current_rows: 0, auto_rows: 0, refreshed_today: false, today_batches: 0,
+  last_refresh: null, last_auto_refresh: null, next_refresh_at: null,
+})
+const refreshing = ref(false)
+const generating = ref(false)
+let pollTimer = null
+let lastFingerprint = ''
+
+async function loadRefreshStatus() {
+  try {
+    const res = await safetyRefreshStatus()
+    if (!res?.data) return false
+    const s = res.data
+    const fingerprint = `${s.last_refresh?.executed_at || ''}|${s.current_rows}|${s.max_rows}|${s.refresh_time}`
+    const changed = !!lastFingerprint && fingerprint !== lastFingerprint
+    lastFingerprint = fingerprint
+    refreshStatus.value = s
+    return changed
+  } catch {
+    // 状态接口失败时静默降级，不影响原有页面功能
+    return false
+  }
+}
+
+// 「刷新数据」= 幂等的当日补跑 + 重新拉取，重复点击不会往库里加数据。
+async function onRefreshNow() {
+  refreshing.value = true
+  try {
+    const d = (await safetyRefreshNow(false))?.data || {}
+    const alertTip = d.alerts_created ? `，新增 ${d.alerts_created} 条超限报警` : ''
+    if (d.skipped) {
+      ElMessage.info((d.reason || '今日已刷新过，未新增记录；列表已重新加载') + alertTip)
+    } else {
+      ElMessage.success(`已补跑当日批次：新增 ${d.created ?? 0} 条，清理 ${d.deleted ?? 0} 条${alertTip}`)
+    }
+    await Promise.all([loadAll(), loadRefreshStatus()])
+  } catch (err) {
+    // 拦截器已提示
+  } finally {
+    refreshing.value = false
+  }
+}
+
+// 「生成一批」= 显式造演示数据，仅 admin，点击前必须二次确认。
+async function onGenerateBatch() {
+  const n = refreshStatus.value.batch_size || 40
+  const a = refreshStatus.value.alert_batch_size || 0
+  const cur = refreshStatus.value.current_rows || 0
+  const cap = refreshStatus.value.max_rows || 3000
+  try {
+    await ElMessageBox.confirm(
+      `将立即新增 ${n} 条模拟采集记录（其中 ${a} 条为超限数据，同步生成 ${a} 条未处理报警；当前 ${cur} / ${cap} 条）。`
+      + '此操作仅用于演示每日刷新与容量上限清理；普通的「刷新数据」不会新增记录。',
+      '生成一批演示数据',
+      { confirmButtonText: `确认生成 ${n} 条`, cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  generating.value = true
+  try {
+    const d = (await safetyRefreshNow(true))?.data || {}
+    ElMessage.success(
+      `已生成 ${d.created ?? 0} 条，新增报警 ${d.alerts_created ?? 0} 条，清理 ${d.deleted ?? 0} 条，当前 ${d.total_after ?? 0} 条`,
+    )
+    await Promise.all([loadAll(), loadRefreshStatus()])
+  } catch (err) {
+    // 拦截器已提示
+  } finally {
+    generating.value = false
+  }
+}
+
+async function pollRefresh() {
+  if (document.hidden) return
+  const changed = await loadRefreshStatus()
+  if (changed) await loadAll()
+}
+
 // ============ 监测数据管理 ============
 const metricList = ref([])
 const mTotal = ref(0)
@@ -523,18 +651,12 @@ async function loadMetrics() {
 }
 
 function openMetricForm(row) {
-  if (row) {
-    Object.assign(metricForm, {
-      id: row.id, zone_code: row.zone_code, metric_type: row.metric_type,
-      metric_value: Number(row.metric_value) || 0, unit: row.unit || '',
-      collect_time: row.collect_time || '',
-    })
-  } else {
-    Object.assign(metricForm, {
-      id: null, zone_code: '', metric_type: '', metric_value: 0,
-      unit: '', collect_time: '',
-    })
-  }
+  if (!row) return
+  Object.assign(metricForm, {
+    id: row.id, zone_code: row.zone_code, metric_type: row.metric_type,
+    metric_value: Number(row.metric_value) || 0, unit: row.unit || '',
+    collect_time: row.collect_time || '',
+  })
   metricVisible.value = true
 }
 
@@ -546,20 +668,14 @@ async function submitMetric() {
   }
   mSubmitting.value = true
   try {
-    const payload = {
-      mine_id: query.mine_id, zone_code: metricForm.zone_code,
-      metric_type: metricForm.metric_type, metric_value: metricForm.metric_value,
+    await updateMetric(metricForm.id, {
+      zone_code: metricForm.zone_code,
+      metric_type: metricForm.metric_type,
+      metric_value: metricForm.metric_value,
       unit: metricForm.unit || null,
       collect_time: metricForm.collect_time || null,
-    }
-    if (metricForm.id) {
-      const { mine_id, ...rest } = payload
-      await updateMetric(metricForm.id, rest)
-      ElMessage.success('监测记录已更新')
-    } else {
-      await createMetric(payload)
-      ElMessage.success('监测记录已新增')
-    }
+    })
+    ElMessage.success('监测记录已更新')
     metricVisible.value = false
     mQuery.page = 1
     await Promise.all([loadMetrics(), loadOverview()])
@@ -588,6 +704,12 @@ async function onMetricDelete(row) {
 onMounted(() => {
   loadZones()
   loadAll()
+  loadRefreshStatus()
+  pollTimer = setInterval(pollRefresh, POLL_MS)
+})
+
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
 })
 </script>
 
@@ -634,6 +756,29 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+/* 每日自动刷新说明条 */
+.refresh-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #d9e8f8;
+  border-radius: 6px;
+  background: #f2f7fd;
+  color: #33526e;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.refresh-bar .el-icon {
+  color: #2f7de1;
+}
+.refresh-meta {
+  margin-left: auto;
+  color: #6b7c8f;
 }
 .env-grid {
   display: grid;

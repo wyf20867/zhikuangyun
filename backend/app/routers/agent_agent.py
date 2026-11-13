@@ -12,10 +12,12 @@
 - A-08 前序回归：在线/离线问答逻辑未改动，本模块为独立路由
 """
 import asyncio
+import contextlib
 import json
 import time
+from types import SimpleNamespace
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -98,6 +100,10 @@ class AgentToolRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500, description="用户问题")
     history: list[dict] = Field(default_factory=list, description="多轮对话历史 [{role, content}]")
     mode: str = Field(default="thinking", description="thinking：展示工具调用与回答")
+    # 扩展：MCP 工具源。默认 local 完全等价于原来的 A-01~A-08 主链路；
+    # mcp 模式下工具经 MCP Client 完整握手（initialize → tools/list → tools/call）执行。
+    tool_source: str = Field(default="local", description="local=进程内工具层；mcp=MCP 协议工具源")
+    mcp_transport: str = Field(default="inprocess", description="MCP 传输：inprocess / http")
 
 
 def _build_agent_messages(body: AgentToolRequest, custom_prompt: str = "") -> list[dict]:
@@ -126,16 +132,48 @@ def _assistant_tool_msg(msg) -> dict:
     }
 
 
-def _chunk_text(text: str, size: int = 48) -> list[str]:
-    """把最终回答切成小块按 SSE 顺序推送（前端打字机平滑输出）"""
-    if not text:
-        return []
-    return [text[i:i + size] for i in range(0, len(text), size)]
+def _merge_delta_calls(acc: dict[int, dict], delta_calls) -> None:
+    """流式 tool_calls 按 index 合并：id / name / arguments 会分散在多个 chunk 里。"""
+    for tc in delta_calls or []:
+        idx = getattr(tc, "index", None)
+        item = acc.setdefault(int(idx or 0), {"id": "", "name": "", "arguments": ""})
+        if getattr(tc, "id", None):
+            item["id"] = tc.id
+        fn = getattr(tc, "function", None)
+        if fn is not None:
+            if getattr(fn, "name", None):
+                item["name"] = fn.name
+            if getattr(fn, "arguments", None):
+                item["arguments"] += fn.arguments
+
+
+def _streamed_message(content: str, reasoning: str, calls: dict[int, dict]):
+    """把流式聚合结果包装成与非流式 message 同形，复用原有工具回灌逻辑。"""
+    return SimpleNamespace(
+        content=content,
+        reasoning_content=reasoning,
+        tool_calls=[
+            SimpleNamespace(
+                id=v["id"],
+                function=SimpleNamespace(name=v["name"], arguments=v["arguments"] or "{}"),
+            )
+            for _, v in sorted(calls.items())
+        ],
+    )
 
 
 @router.post("/ask-agent")
-async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """AI 智能体问答：模型自主调用工具，多轮循环后流式作答（权限在工具层逐次校验）"""
+async def ask_agent(
+    body: AgentToolRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """AI 智能体问答：模型自主调用工具，多轮循环后流式作答（权限在工具层逐次校验）
+
+    tool_source=mcp 时，工具 schema 来自 MCP tools/list，执行走 MCP tools/call，
+    但主循环、停止条件、权限校验、SSE 与落库完全复用同一套代码；默认 local 不变。
+    """
 
     async def error_stream(message: str):
         yield _sse({"type": "error", "message": message})
@@ -148,6 +186,46 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )
+
+    mcp_client = None
+    mcp_info: dict | None = None
+    tool_schemas = TOOL_SCHEMAS
+    if body.tool_source == "mcp":
+        from app.mcp.client import HttpTransport, InProcessTransport, MCPClient
+        from app.mcp.protocol import mcp_tools_to_openai
+
+        if body.mcp_transport == "http":
+            auth = request.headers.get("authorization", "")
+            token = auth[7:] if auth.lower().startswith("bearer ") else ""
+            transport = HttpTransport(
+                str(request.base_url).rstrip("/") + "/api/v1/mcp", token=token
+            )
+        else:
+            transport = InProcessTransport(user=user)
+        mcp_client = MCPClient(transport)
+        try:
+            await asyncio.to_thread(mcp_client.initialize)
+            discovered = await asyncio.to_thread(mcp_client.list_tools)
+            tool_schemas = mcp_tools_to_openai(discovered)
+            if not tool_schemas:
+                raise RuntimeError("MCP tools/list 未发现任何工具")
+            mcp_info = {
+                "type": "mcp",
+                "transport": transport.name,
+                "protocol_version": mcp_client.protocol_version,
+                "server": mcp_client.server_info,
+                "session_id": mcp_client.session_id,
+                "tools": [t["name"] for t in discovered],
+            }
+        except Exception as exc:  # noqa: BLE001
+            mcp_client.close()
+            return StreamingResponse(
+                error_stream(
+                    f"MCP 握手失败（{body.mcp_transport}）：{exc}；本次未作答，也未伪造工具结果"
+                ),
+                media_type="text/event-stream",
+                headers=SSE_HEADERS,
+            )
 
     settings = _load_agent_settings(db)
     create_kwargs: dict = {}
@@ -170,6 +248,26 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
         error_message = ""
         failure_counts: dict[str, int] = {}
         blocked_tools: set[str] = set()
+        tool_source = "mcp" if mcp_client else "local"
+
+        async def run_tool(name: str, raw_args: str, args_obj: dict) -> ToolResult:
+            """local 直调进程内工具；mcp 走 tools/call 并还原成统一 ToolResult。"""
+            if mcp_client is None:
+                return call_tool(name, raw_args, user, db)
+            result = await asyncio.to_thread(mcp_client.call_tool, name, args_obj)
+            structured = result.get("structuredContent") or {}
+            text = "".join(
+                c.get("text", "")
+                for c in (result.get("content") or [])
+                if isinstance(c, dict) and c.get("type") == "text"
+            )
+            failed = bool(result.get("isError"))
+            return ToolResult(
+                ok=not failed,
+                content=text or structured.get("error") or "MCP 工具未返回内容",
+                citations=structured.get("citations") or [],
+                error=(structured.get("error") or "") if failed else "",
+            )
 
         def elapsed_ms() -> int:
             return int((time.perf_counter() - started) * 1000)
@@ -177,15 +275,57 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
         def remaining() -> float:
             return AGENT_TOTAL_TIMEOUT - (time.perf_counter() - started)
 
-        async def ask_llm(msgs: list[dict], **kwargs):
-            """单次模型调用同时受单次超时与整条链路总墙钟上限约束（A-05）。"""
+        async def llm_events(msgs: list[dict], holder: dict, **kwargs):
+            """逐 token 流式调用模型：思维链边生成边推给前端，等待期不再空白。
+
+            这是一个 async generator（生成器不能 return 值），聚合后的 message 与
+            content 分片写回 holder；生成器每次 yield 都会立即被 StreamingResponse 发出。
+            A-05 约束不变：单次调用超时 + 整条链路总墙钟上限。
+            """
             left = remaining()
             if left <= 0:
                 raise asyncio.TimeoutError("已达到 Agent 总执行时间上限")
-            return await asyncio.wait_for(
-                client.chat.completions.create(model=provider["model"], messages=msgs, **kwargs),
+            create_kwargs = dict(kwargs)
+            # 不注入厂商私有参数（enable_thinking 等），保证任意 OpenAI 兼容服务商都能用；
+            # 实测 qwen3.8-max 在工具调用轮同样会逐 token 返回 reasoning_content。
+            stream = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=provider["model"], messages=msgs, stream=True, **create_kwargs
+                ),
                 timeout=min(QWEN_TIMEOUT, left),
             )
+            content_parts: list[str] = []
+            reasoning_parts: list[str] = []
+            calls: dict[int, dict] = {}
+            try:
+                # asyncio.timeout 覆盖整个迭代过程，避免流式分片期间网络挂起无人管
+                async with asyncio.timeout(min(QWEN_TIMEOUT, left)):
+                    async for chunk in stream:
+                        if remaining() <= 0:
+                            raise asyncio.TimeoutError("已达到 Agent 总执行时间上限")
+                        if not getattr(chunk, "choices", None):
+                            continue
+                        delta = chunk.choices[0].delta
+                        if delta is None:
+                            continue
+                        reasoning = getattr(delta, "reasoning_content", None)
+                        if reasoning:
+                            reasoning_parts.append(reasoning)
+                            # 思考内容实时逐 token 推送（quick 模式前端只显示摘要）
+                            yield {"type": "thinking", "content": reasoning}
+                        content = getattr(delta, "content", None)
+                        if content:
+                            content_parts.append(content)
+                        _merge_delta_calls(calls, getattr(delta, "tool_calls", None))
+            finally:
+                # 客户端中止 / 超时取消时也要释放连接；取消态下 await 会抛 CancelledError
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await stream.close()
+
+            holder["msg"] = _streamed_message(
+                "".join(content_parts), "".join(reasoning_parts), calls
+            )
+            holder["content_parts"] = content_parts
 
         def persist():
             """A-07 / C-05：成功、失败、超时、达上限、客户端中止一律留痕。"""
@@ -215,20 +355,22 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                 db.rollback()
 
         try:
+            if mcp_info:
+                yield _sse(mcp_info)
             # ---- A-02/A-03：ReAct 工具循环 ----
             for round_no in range(1, MAX_TOOL_ROUNDS + 1):
                 if remaining() <= 0:
                     raise asyncio.TimeoutError("已达到 Agent 总执行时间上限")
-                resp = await ask_llm(
-                    messages, tools=TOOL_SCHEMAS, tool_choice="auto", **create_kwargs
-                )
-                msg = resp.choices[0].message if resp.choices else None
+                holder: dict = {}
+                # 思维链边生成边推，等待期持续有内容；本轮结束后才知道正文是过渡语还是最终答复
+                async for ev in llm_events(
+                    messages, holder, tools=tool_schemas, tool_choice="auto", **create_kwargs
+                ):
+                    yield _sse(ev)
+                msg = holder.get("msg")
                 if msg is None:
                     raise RuntimeError("模型返回为空")
-
-                reasoning = getattr(msg, "reasoning_content", None)
-                if reasoning and thinking:
-                    yield _sse({"type": "thinking", "content": reasoning})
+                content_parts = holder.get("content_parts") or []
 
                 if not msg.tool_calls:
                     if thinking:
@@ -236,7 +378,10 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                             "type": "think",
                             "content": f"第 {round_no} 轮：模型判断信息已足够，不再调用工具，直接组织回答\n",
                         })
-                    answer_text = msg.content or ""
+                    # 最终答复逐 token 推送（前端打字机平滑输出），不再攒成整段按 48 字切块弹出
+                    answer_text = "".join(content_parts)
+                    for piece in content_parts:
+                        yield _sse({"type": "answer", "content": piece})
                     termination_reason = "model_done"
                     break
 
@@ -246,6 +391,10 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                         "type": "think",
                         "content": f"第 {round_no} 轮：模型决定调用 {len(msg.tool_calls)} 个工具获取事实依据\n",
                     })
+                    # 工具轮的正文只是过渡说明（如「我来查一下…」），逐 token 写进推理轨迹
+                    for piece in content_parts:
+                        yield _sse({"type": "think", "content": piece})
+                    yield _sse({"type": "think", "content": "\n"})
 
                 # 逐个执行本轮工具调用（A-04 参数与权限校验在 call_tool 内完成）
                 for tc in msg.tool_calls:
@@ -261,7 +410,7 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
 
                     yield _sse({
                         "type": "tool", "round": round_no, "name": name,
-                        "args": safe_args,
+                        "args": safe_args, "source": tool_source,
                     })
                     if thinking:
                         arg_txt = json.dumps(safe_args, ensure_ascii=False)[:100]
@@ -282,13 +431,14 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                             error="retry_limit",
                         )
                     else:
-                        result = call_tool(name, raw_args, user, db)
+                        result = await run_tool(name, raw_args, args_obj)
                     cost_ms = int((time.perf_counter() - t0) * 1000)
                     all_citations.extend(result.citations)
 
                     # A-06：ok 来自执行状态，不再用返回文本前缀猜测
                     tool_trace.append({
                         "round": round_no, "name": name, "args": safe_args,
+                        "source": tool_source,
                         "ok": result.ok, "cost_ms": cost_ms,
                         "result_len": len(result.content),
                         "result_brief": " ".join(result.content.split())[:140],
@@ -335,20 +485,21 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                     "role": "user",
                     "content": "（系统提示）已达到工具调用轮数上限，请立即基于已获取的信息直接作答，不要再调用工具。",
                 })
-                resp = await ask_llm(messages, **create_kwargs)
-                answer_text = (resp.choices[0].message.content or "") if resp.choices else ""
-
-            if thinking:
-                yield _sse({
-                    "type": "think",
-                    "content": (
-                        f"已通过 {len(tool_trace)} 次工具调用拿到 {len(all_citations)} 条依据，"
-                        "现在综合这些信息组织最终回答\n"
-                    ),
-                })
-
-            for piece in _chunk_text(answer_text):
-                yield _sse({"type": "answer", "content": piece})
+                if thinking:
+                    yield _sse({
+                        "type": "think",
+                        "content": (
+                            f"已通过 {len(tool_trace)} 次工具调用拿到 {len(all_citations)} 条依据，"
+                            "现在综合这些信息组织最终回答\n"
+                        ),
+                    })
+                holder = {}
+                async for ev in llm_events(messages, holder, **create_kwargs):
+                    yield _sse(ev)
+                parts = holder.get("content_parts") or []
+                answer_text = "".join(parts)
+                for piece in parts:
+                    yield _sse({"type": "answer", "content": piece})
 
             uniq: dict[str, dict] = {}
             for c in all_citations:
@@ -362,6 +513,7 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
                 "elapsed_ms": elapsed_ms(),
                 "status": status,
                 "termination_reason": termination_reason,
+                "tool_source": tool_source,
                 "citations": list(uniq.values()),
             })
             yield "data: [DONE]\n\n"
@@ -386,6 +538,8 @@ async def ask_agent(body: AgentToolRequest, db: Session = Depends(get_db), user=
             yield "data: [DONE]\n\n"
         finally:
             persist()
+            if mcp_client is not None:
+                mcp_client.close()
 
     return StreamingResponse(
         event_stream(),

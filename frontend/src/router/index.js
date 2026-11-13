@@ -56,10 +56,10 @@ const routes = [
         meta: { title: '智能问答', icon: 'ChatDotRound' },
       },
       {
-        path: 'agent-runs',
-        name: 'AgentRuns',
-        component: () => import('@/views/AgentRuns.vue'),
-        meta: { title: '运行记录', icon: 'Tickets' },
+        path: 'multi-agent',
+        name: 'MultiAgent',
+        component: () => import('@/views/MultiAgent.vue'),
+        meta: { title: '多智能体协同研判', icon: 'Connection' },
       },
       {
         path: 'agent-eval',
@@ -85,6 +85,12 @@ const routes = [
         name: 'Orchestration',
         component: () => import('@/views/Orchestration.vue'),
         meta: { title: '智能体编排', icon: 'Share', roles: ['admin'] },
+      },
+      {
+        path: 'mcp',
+        name: 'Mcp',
+        component: () => import('@/views/Mcp.vue'),
+        meta: { title: 'MCP 协议服务', icon: 'Link', roles: ['admin'] },
       },
       {
         path: 'system',

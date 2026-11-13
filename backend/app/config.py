@@ -35,9 +35,31 @@ class Settings(BaseSettings):
     # 留空时两个工具会明确返回「未配置密钥」，不会伪造数据
     APISPACE_TOKEN: str = ""
 
+    # ---- 安全监测数据：每日自动刷新与容量上限 ----
+    # 每天按服务器本地时间自动生成一批模拟采集记录，让监测数据保持"活着"
+    SAFETY_REFRESH_ENABLED: bool = True
+    SAFETY_REFRESH_TIME: str = "00:05"      # HH:MM，服务器本地时间
+    SAFETY_REFRESH_BATCH: int = 40          # 每个矿山每天生成的记录数
+    SAFETY_METRIC_MAX_ROWS: int = 3000      # 监测记录上限，超出按采集时间删最旧的
+    SAFETY_REFRESH_CATCH_UP: bool = True    # 启动时若当天已过点却未刷新，立即补跑
+    # 每批挑几条改成超限数据，同步生成未处理报警，让报警列表随每日刷新一起更新
+    SAFETY_REFRESH_ALERTS: int = 3          # 每批自动生成的报警条数（0=关闭）
+    SAFETY_ALERT_MAX_ROWS: int = 200        # 自动报警保留上限，超出按报警时间删最旧的
+
     @property
     def cors_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def safety_refresh_hm(self) -> tuple[int, int]:
+        """把 SAFETY_REFRESH_TIME 解析成 (时, 分)，非法配置回退到 00:05。"""
+        try:
+            hour, minute = (int(x) for x in self.SAFETY_REFRESH_TIME.strip().split(":"))
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                return hour, minute
+        except (ValueError, AttributeError):
+            pass
+        return 0, 5
 
 
 settings = Settings()

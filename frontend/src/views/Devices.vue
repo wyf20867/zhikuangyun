@@ -157,16 +157,22 @@
             <el-option label="一号矿" :value="1" />
           </el-select>
         </el-form-item>
-        <el-form-item label="设备编码" prop="device_code">
-          <el-input v-model="form.device_code" placeholder="如 DV-05" clearable />
-        </el-form-item>
-        <el-form-item label="设备名称" prop="device_name">
-          <el-input v-model="form.device_name" placeholder="如 采掘机B" clearable />
-        </el-form-item>
         <el-form-item label="设备类型" prop="device_type">
-          <el-select v-model="form.device_type" placeholder="选择设备类型" filterable style="width: 100%">
+          <el-select
+            v-model="form.device_type"
+            placeholder="选择设备类型"
+            filterable
+            style="width: 100%"
+            @change="onTypeChange"
+          >
             <el-option v-for="t in typeOptions" :key="t" :label="t" :value="t" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="设备编码" prop="device_code">
+          <el-input v-model="form.device_code" placeholder="选择类型后自动生成，可修改" clearable />
+        </el-form-item>
+        <el-form-item label="设备名称" prop="device_name">
+          <el-input v-model="form.device_name" placeholder="选择类型后自动生成，可修改" clearable />
         </el-form-item>
         <el-form-item label="投运日期">
           <el-date-picker v-model="form.install_date" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
@@ -313,7 +319,50 @@ const formRules = {
   device_type: [{ required: true, message: '请选择设备类型', trigger: 'change' }],
 }
 
+// 选完设备类型后自动带出编码与名称；仅在「新增」且字段未被手动改动时覆盖
+const CODE_PREFIX = {
+  采掘设备: 'CJ', 运输设备: 'YS', 通风设备: 'TF', 排水设备: 'PS', 供电设备: 'GD',
+}
+const existingCodes = ref([])
+const autoCode = ref('')
+const autoName = ref('')
+
+async function loadExistingCodes() {
+  try {
+    const res = await listDevices({ page: 1, page_size: 1000 })
+    existingCodes.value = (res.data?.list || []).map((d) => d.device_code || '')
+  } catch {
+    existingCodes.value = []
+  }
+}
+
+function onTypeChange(type) {
+  if (form.id || !type) return
+  const prefix = CODE_PREFIX[type] || 'DV'
+  const pattern = new RegExp(`^${prefix}-(\\d+)$`)
+  const used = new Set(
+    existingCodes.value
+      .map((code) => pattern.exec(code))
+      .filter((m) => m)
+      .map((m) => Number(m[1])),
+  )
+  let seq = 1
+  while (used.has(seq)) seq += 1
+  const code = `${prefix}-${String(seq).padStart(2, '0')}`
+  const name = `${type}${String(seq).padStart(2, '0')}`
+  if (!form.device_code || form.device_code === autoCode.value) {
+    form.device_code = code
+    autoCode.value = code
+  }
+  if (!form.device_name || form.device_name === autoName.value) {
+    form.device_name = name
+    autoName.value = name
+  }
+}
+
 function openForm(row) {
+  autoCode.value = ''
+  autoName.value = ''
   if (row) {
     Object.assign(form, {
       id: row.id, mine_id: row.mine_id, device_code: row.device_code,
@@ -325,6 +374,7 @@ function openForm(row) {
       id: null, mine_id: 1, device_code: '', device_name: '',
       device_type: '', install_date: '',
     })
+    loadExistingCodes()
   }
   formVisible.value = true
 }

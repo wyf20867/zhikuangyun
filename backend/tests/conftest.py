@@ -8,6 +8,9 @@ import tempfile
 os.environ["DATABASE_URL"] = f"sqlite:///{tempfile.mktemp(suffix='.db')}"
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-for-pytest-only")
 os.environ.setdefault("JWT_ALGORITHM", "HS256")
+# 测试期间关掉后台每日刷新线程，避免自动生成数据干扰断言；
+# 刷新服务本身在 test_safety_refresh.py 里用独立内存库显式调用验证。
+os.environ["SAFETY_REFRESH_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

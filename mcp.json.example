@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "zhikuangyun-stdio": {
+      "command": "D:/zhikuangyun/.venv/Scripts/python.exe",
+      "args": ["D:/zhikuangyun/backend/scripts/mcp_stdio_server.py"],
+      "env": {
+        "PYTHONPATH": "D:/zhikuangyun/backend",
+        "SAFETY_REFRESH_ENABLED": "false"
+      }
+    },
+    "zhikuangyun-http": {
+      "url": "http://127.0.0.1:8010/api/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer <替换为登录接口返回的 access_token>",
+        "Accept": "application/json, text/event-stream"
+      }
+    }
+  }
+}

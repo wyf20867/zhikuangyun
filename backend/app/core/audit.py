@@ -130,6 +130,10 @@ def _should_log(method: str, path: str) -> bool:
         return False
     if not path.startswith("/api/v1") or path.startswith("/api/v1/logs"):
         return False
+    # MCP 协议端点与演示接口全是只读（6 个工具只读、资源只读），
+    # 且每次 tools/call 都是一次 POST，不应把协议帧记进「写操作」日志
+    if path.startswith("/api/v1/mcp"):
+        return False
     return path not in SKIP_PATHS
 
 

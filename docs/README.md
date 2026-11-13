@@ -23,17 +23,18 @@
 | # | 模块 | 路由 | 页面 | 主要能力 | 可见角色 |
 |---|---|---|---|---|---|
 | 1 | 运营看板 | `/dashboard` | Dashboard.vue | 本月产量、人员、报警、设备概览与图表 | 全部 |
-| 2 | 安全监测 | `/safety` | Safety.vue | 环境指标上报/增删改查、超限自动生成报警、报警处置 | admin, safety |
+| 2 | 安全监测 | `/safety` | Safety.vue | 环境指标上报/增删改查、超限自动生成报警、报警处置、**每日自动刷新 + 3000 条上限** | admin, safety |
 | 3 | 人员定位 | `/personnel` | Personnel.vue | 人员轨迹、区域分布、今日打卡 | admin, safety |
 | 4 | 无人化作业 | `/operations` | Operations.vue | 任务 CRUD、类型↔设备编号强校验、2 天自动完成 | admin, dispatcher |
 | 5 | 生产调度 | `/production` | Production.vue | 产量计划 CRUD、按日惰性推进、趋势统计 | admin, dispatcher |
 | 6 | 设备运维 | `/devices` | Devices.vue | 设备台账 CRUD、健康度按日衰减、状态统计 | admin, maintainer |
 | 7 | 规范问答助手 | `/agent` | Agent.vue | RAG + Agent 统一链路：模型自主调用 6 个工具、多步推理、引用与工具轨迹 | 全部 |
 | 8 | 检索与评估 | `/agent-eval` | AgentSearch.vue | 独立检索（可调 K / 模式 / 权重）+ 固定题集跑分、规则矩阵、对比视图 | admin |
-| 9 | 运行记录 | `/agent-runs` | AgentRuns.vue | 工具调用链、执行状态、终止原因、耗时；按用户隔离查看 | 全部（普通用户仅本人） |
-| 10 | 系统管理 | `/system` | System.vue | 矿山、用户、角色的增删改查 | admin |
+| 9 | 系统管理 | `/system` | System.vue | 矿山、用户、角色的增删改查 | admin |
 
-其余页面：文档列表 `/agent-docs`、模型服务 `/models`、智能体编排 `/orchestration`、操作日志 `/logs`（后三者仅 admin）。
+其余页面：文档列表 `/agent-docs`、模型服务 `/models`、智能体编排 `/orchestration`、MCP 协议服务 `/mcp`（仅 admin 可见后三者）。智能体编排页除流程配置外，新增「七大智能体架构 · 选型对照」展示区：Single Agent、ReAct、Plan & Execute、Orchestrator + Workers、Router + Skills、Blackboard、Graph / Workflow，逐一标注本项目「已落地 / 部分借鉴 / 未采用」与代码证据，用于架构选型讲解（该页是配置与说明，不是可执行图编排引擎）。操作日志已并入「系统管理」页的第三个 Tab（排在「矿山管理」之后），侧边栏不再单列入入口，`/logs` 仍可直接访问。
+
+> 智能体运行记录不设独立页面：每次问答的完整轨迹仍写入 `t_agent_run`，可通过 `GET /api/v1/agent/agent-runs` 按用户隔离查询；问答操作在「操作日志」中可查。
 
 ### 核心业务规则（可现场演示）
 
@@ -48,8 +49,23 @@
 
   新建/编辑均校验（编辑用变更后的最终类型+编号），不符返回 400；编号留空时按「同类型最大流水 +1」自动生成。
 - **超限自动生成报警**：上报瓦斯 > 1.0、一氧化碳 > 24.0、粉尘 > 4.0 时自动落一条 3 级报警。
-- **惰性结算**（无定时任务，查询时按距上次结算的天数一次性补齐）：产量计划每日 +10%、设备健康度每日 -7.2%、作业任务创建满 2 天自动置为「已完成」并回填结束时间。
+- **惰性结算**（除安全监测每日刷新外不依赖定时任务，查询时按距上次结算的天数一次性补齐）：产量计划每日 +10%、设备健康度每日 -7.2%、作业任务创建满 2 天自动置为「已完成」并回填结束时间。
 - **取消的任务不参与自动结算**。
+
+### 安全监测数据：每日自动刷新与容量上限
+
+`t_safety_metric` 由后台守护线程（`app/services/safety_refresh.py`）维护，不依赖 APScheduler/Celery，随 FastAPI 生命周期启停：
+
+| 行为 | 规则 |
+|---|---|
+| 生成 | 每天 `SAFETY_REFRESH_TIME`（默认 `00:05`，服务器本地时间）为每个矿山生成 `SAFETY_REFRESH_BATCH`（默认 40）条模拟采集记录，采集时间分散在过去 24 小时，指标值均低于报警阈值，不会凭空刷出超限报警 |
+| 幂等 / 补跑 | `t_safety_refresh_log` 记录每天的批次，服务重启不会重复生成；若服务在刷新点之后才启动，会立即补跑当天批次（`SAFETY_REFRESH_CATCH_UP=false` 可关闭补跑）。**「刷新」不等于「造数据」**：不带 `force` 的刷新当天已有批次即跳过，重复点击不会新增记录 |
+| 容量上限 | 全库最多 `SAFETY_METRIC_MAX_ROWS`（默认 **3000**）条；超出时**严格按 `collect_time` 删除最旧的记录**，同一时刻才优先删自动数据。自动刷新、页面新增、`/safety/report` 上报三个入口都会触发裁剪 |
+| 来源标记 | 新增 `source` 列：`auto`=自动刷新、`manual`=人工录入；旧库启动时自动 `ALTER TABLE` 补列，历史数据统一标为 `manual` |
+| 前端 | 「安全监测 → 监测数据管理」显示自动刷新状态、当前/上限条数、今日已生成批次数、上次与下次刷新时间；「**刷新数据**」只重载列表并补跑当天缺失批次（幂等，不新增数据）；admin 另有「**生成一批（+40）**」，点击需二次确认，仅用于演示容量上限清理；页面每 60 秒静默检查状态变化 |
+| 接口 | `GET /api/v1/safety/refresh-status`（状态，`admin` / `safety`）；`POST /api/v1/safety/refresh`（幂等刷新，`admin` / `safety`）；`POST /api/v1/safety/refresh?force=true`（强制生成一批，**仅 admin**） |
+
+所有参数在 `backend/.env` 或环境变量中配置，样例见 `backend/.env.example`。关闭 `SAFETY_REFRESH_ENABLED` 只停自动生成，上限裁剪仍然生效。
 
 ---
 
@@ -72,24 +88,24 @@ zhikuangyun/
 │   │   ├── main.py                入口：建表、旧库兼容补丁、CORS、注册 16 个路由（前缀 /api/v1）
 │   │   ├── config.py              配置：读取 .env，支持环境变量覆盖
 │   │   ├── database.py            引擎与会话
-│   │   ├── models/                21 个 ORM 模型：业务实体 + RAG / 评估 / Agent 运行记录
+│   │   ├── models/                22 个 ORM 模型：业务实体 + RAG / 评估 / Agent / 安全刷新日志
 │   │   ├── schemas/               Pydantic 请求与响应模型
 │   │   ├── routers/               16 个路由模块：auth/safety/personnel/operations/
 │   │   │                          production/devices/dashboard/system/logs/
 │   │   │                          agent/agent_online/agent_vector/agent_doc/
 │   │   │                          agent_eval/agent_agent/model_service
-│   │   ├── services/              业务逻辑层：production/devices/operation/renumber
+│   │   ├── services/              业务逻辑层：production/devices/operation/renumber/safety_refresh
 │   │   └── core/                  security/deps/embedding/vector_store/chunker/
 │   │                             tools/apispace/observ/search_cache/audit/zones
 │   ├── data/zhikuangyun.db        SQLite 数据库文件（首次启动生成，gitignored）
 │   ├── eval/                      RAG 固定评测问题集（21 题）与跑分报告
 │   ├── scripts/                   init_db / build_vector_index / eval_rag / refresh_*
-│   ├── tests/                     pytest：项目一基础 4 项 + Agent 权限/参数/失败/记录 14 项
+│   ├── tests/                     pytest：项目一基础 4 项 + Agent 14 项 + 安全刷新 8 项 = 26 项
 │   ├── requirements.txt
-│   └── .env.example               配置样例（含 DASHSCOPE / APISPACE / LangSmith 占位）
+│   └── .env.example               配置样例（含 DASHSCOPE / APISPACE / LangSmith / 安全刷新参数）
 ├── frontend/
 │   ├── src/
-│   │   ├── views/                 16 个页面（见功能清单，含 AgentRuns.vue）
+│   │   ├── views/                 15 个页面（见功能清单）
 │   │   ├── api/                    axios 接口封装
 │   │   ├── router/                路由 + beforeEach 鉴权与角色守卫
 │   │   ├── stores/                Pinia（auth、agentRun）
@@ -277,7 +293,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
       ├─ ToolResult(ok, content, citations) → SSE tool/tool_result → 结果回灌 role=tool
       └─ 模型不再调用 → 最终回答按 SSE 分块推送 + 引用 + done(status, termination_reason)
   → 落库：t_agent_run（工具链、状态、终止原因、耗时，参数脱敏）+ QaLog(source="agent")
-  → /agent-runs 页面按用户隔离查看
+  → t_agent_run 落库，GET /agent/agent-runs 按用户隔离查询（不再设独立页面）
 ```
 
 **六个真实工具**（`app/core/tools.py`，全部只读，其中 3 个访问外部服务）：
@@ -299,7 +315,27 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 **对标验收项 A-01~A-08**：详见 `docs/迭代说明-项目三.md` 对照表；自动化测试覆盖 A-04/A-06/A-07/C-04（14 个用例）。
 
-**已知限制**：依赖 `DASHSCOPE_API_KEY`（缺密钥时 A-02/A-03 无法现场演示，界面降级本地 RAG）；APISpace 两接口需分别订阅；多轮调用较慢（实测一次 4 工具约 60 s）。
+**已知限制**：在线模型凭据已配置（数据库 `t_model_provider` 默认服务商 + `.env` 的 APISpace / LangSmith），实测 function calling 与端到端多步调用均可用；默认服务商为第三方兼容接口，官方备用可在「模型服务管理」切换，另一 DeepSeek 备用账户余额不足；APISpace 两接口需分别订阅；多轮调用较慢（实测一次 4 工具约 60 s）。
+
+---
+
+### 7.9 MCP 协议服务（扩展能力，不改变 A-01~A-08 主链路）
+
+项目三原本是「模型 → OpenAI function calling → 进程内 `call_tool()`」，工具只能被本项目模型使用。MCP 扩展在外面补一层标准协议，让**同一批工具**可被任意兼容客户端运行时发现、调用与复用。
+
+**代码位置**：`backend/app/mcp/`（`protocol.py` JSON-RPC 与会话 / `registry.py` 原语清单 / `server.py` 分发 / `client.py` 客户端）、`backend/app/routers/mcp.py`、`backend/scripts/mcp_stdio_server.py`、`frontend/src/views/Mcp.vue`、根目录 `mcp.json.example`。**不引入任何第三方 MCP SDK 与新依赖**。
+
+**协议方法**：`initialize`（版本协商、能力声明、`Mcp-Session-Id`）、`ping`、`tools/list` / `tools/call`、`resources/list` / `templates/list` / `read` / `subscribe` / `unsubscribe`、`prompts/list` / `get`、`logging/setLevel`、`completion/complete`、`notifications/*`；错误码 -32601 / -32602 / -32603 齐全。
+
+**三种传输**：Streamable HTTP（`POST / GET / DELETE /api/v1/mcp`，支持 JSON 与 SSE 响应、批量请求、通知 202、JWT 鉴权）、stdio（独立进程，供外部 MCP 客户端拉起）、inprocess（Agent 主链路低延迟复用，但仍走完整 JSON-RPC 握手）。
+
+**原语清单**：6 个工具（schema 由 `TOOL_SCHEMAS` 转换，执行仍调 `app.core.tools.call_tool`，参数强校验、角色/矿山权限、脱敏、失败不虚报完全一致）、6 个只读资源 + 2 个 URI 模板（表结构、知识库统计、最近运行、安全概览、编排配置、能力声明）、4 个场景提示词（处置研判 / 交接班 / 引用核查 / 工具规划）。
+
+**Agent 接入**：`POST /agent/ask-agent` 增加可选 `tool_source=mcp`（默认 `local`，原链路零改动）；mcp 模式下 `tools/list` 的 schema 喂给模型，每次执行走 `tools/call`，SSE 新增 `type=mcp` 握手事件与 `source=mcp` 标记，`t_agent_run.tool_trace` 记录来源。前端「智能问答」页可切换工具来源；「MCP 协议服务」页可现场跑握手、调工具、读资源、取提示词并逐帧查看 JSON-RPC 报文。
+
+**实测**：协议 12 个用例 + 全量 `pytest` **54 passed**；真模型一次问答 59.5 s，**7 次工具调用全部 `source=mcp`**，`status=success`，落库 2261 字答案；三种传输握手均成功（inprocess 5 ms / http 110 ms / stdio 2.7 s）。
+
+**答辩口径**：验收标准第 186 行允许自行实现工具调用循环，第 215 行不要求特定框架，第 279 行写明「安装某个框架不单独加分」。价值落在**运行时工具发现、跨进程复用、模型与工具解耦**；默认链路仍是 local，也不能把「智能体编排」页或 6 个 `agent*.py` 路由说成 MCP。
 
 ---
 
@@ -311,14 +347,15 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 |---|---|
 | `/auth` | `POST /login`、`POST /refresh`、`GET /me` |
 | `/dashboard` | `GET /overview` |
-| `/safety` | `POST /report`、`/alerts` CRUD、`/metrics` CRUD、`GET /overview` |
+| `/safety` | `POST /report`、`/alerts` CRUD、`/metrics` CRUD、`GET /overview`、`GET /refresh-status`、`POST /refresh`（幂等刷新 / `?force=true` 仅 admin 生成演示数据） |
 | `/personnel` | `POST /checkin`、`GET /positions`、`/tracks` CRUD |
 | `/operations`、`/production`、`/devices` | 任务 / 计划 / 设备 CRUD 与统计 |
-| `/system`、`/logs` | 矿山与用户管理、操作日志（admin） |
+| `/system`（含操作日志 Tab）、`/logs` | 用户与矿山管理、操作日志（admin） |
 | `/agent` | `POST /ask`（离线）、`POST /ask-hybrid`、`POST /ask-online`（SSE）、`POST /ask-agent`（SSE）、`GET /history`、`GET /hot-questions` |
 | `/agent` 检索与资料 | `POST /search`（独立检索）、`GET /vector-status`、`POST /reindex`、`/documents` CRUD 与分块、`/articles` CRUD |
-| `/agent` 评估与记录 | `/eval/*`（用例、运行、对比、人工评价）、`GET /agent-runs`（按用户隔离） |
+| `/agent` 评估与记录 | `/eval/*`（用例、运行、对比、人工评价）、`GET /agent/agent-runs`（按用户隔离） |
 | `/model-service` | 服务商 CRUD、连接测试、编排配置 |
+| `/mcp` | `POST /mcp`（Streamable HTTP JSON-RPC）、`GET /status`、`/meta`、`/tools`、`/resources`、`/prompts`、`POST /invoke`、`/resources/read`、`/prompts/get`、`GET /trace` |
 
 鉴权：除登录外均需 `Authorization: Bearer <access_token>`；`require_roles(...)` 在路由层做角色校验，Agent 工具在 `call_tool` 内做等价校验。
 
@@ -341,7 +378,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | A-01~A-03 工具与多步 | `core/tools.py` 六个工具、`routers/agent_agent.py` 的 `tool_choice=auto` 与 `role=tool` 回灌 |
 | A-04 参数与权限 | `core/tools.py` 的 `TOOL_ARGS_MODELS` / `check_tool_permission` / `effective_mine` |
 | A-05~A-06 边界与失败 | `routers/agent_agent.py` 的 `MAX_TOOL_ROUNDS` / `AGENT_TOTAL_TIMEOUT` / `MAX_CONSECUTIVE_FAILURES` / `ToolResult` |
-| A-07 运行记录 | `models/agent_run.py`、`GET /agent/agent-runs`、`views/AgentRuns.vue`、`core/observ.py` |
+| A-07 运行记录 | `models/agent_run.py`、`GET /agent/agent-runs`（落库轨迹与隔离查询）、`core/observ.py` |
 | C-01~C-08 综合项目 | `docs/迭代说明-项目四.md`、`docs/验收记录.md` |
 
 > 📄 项目二阶段的历史设计说明见 `docs/施工规范问答助手—离线+在线双模式(RAG).md`；其中「离线/在线二选一切换」的前端交互在项目三已整合为单一 Agent 入口，该文档仅作设计演进记录。完整迭代说明见 `docs/迭代说明-项目二.md` / `-项目三.md` / `-项目四.md`，验收场景与实测结果见 `docs/验收记录.md`。

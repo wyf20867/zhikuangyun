@@ -159,10 +159,18 @@ import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent, AxisPointerComponent } from 'echarts/components'
 import { listOutputs, createPlan, productionTrend, updatePlan, deletePlan } from '@/api'
+import {
+  TREND_TOOLTIP,
+  TREND_LEGEND_ITEM,
+  TREND_AXIS_LINE,
+  TREND_AXIS_LABEL,
+  TREND_SPLIT_LINE,
+  trendSeries,
+} from '@/utils/chartPalette'
 
-use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent])
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, AxisPointerComponent])
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -202,28 +210,26 @@ function completionColor(row) {
 
 // 趋势图
 const trendOption = computed(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { data: ['计划产量', '实际产量'] },
+  tooltip: TREND_TOOLTIP,
+  legend: { ...TREND_LEGEND_ITEM, data: ['计划产量', '实际产量'] },
   grid: { left: 50, right: 30, top: 40, bottom: 30 },
-  xAxis: { type: 'category', data: trend.value.dates || [] },
-  yAxis: { type: 'value', name: '吨' },
+  xAxis: {
+    type: 'category',
+    data: trend.value.dates || [],
+    axisLine: TREND_AXIS_LINE,
+    axisLabel: TREND_AXIS_LABEL,
+  },
+  yAxis: {
+    type: 'value',
+    name: '吨',
+    nameTextStyle: { color: '#9aa1ad', padding: [0, 0, 0, -28] },
+    axisLine: TREND_AXIS_LINE,
+    axisLabel: TREND_AXIS_LABEL,
+    splitLine: TREND_SPLIT_LINE,
+  },
   series: [
-    {
-      name: '计划产量',
-      type: 'line',
-      smooth: true,
-      data: trend.value.plan || [],
-      itemStyle: { color: '#9aa1ad' },
-      areaStyle: { color: 'rgba(154,161,173,.15)' },
-    },
-    {
-      name: '实际产量',
-      type: 'line',
-      smooth: true,
-      data: trend.value.actual || [],
-      itemStyle: { color: '#6b7280' },
-      areaStyle: { color: 'rgba(107,114,128,.2)' },
-    },
+    trendSeries('plan', '计划产量', trend.value.plan || []),
+    trendSeries('actual', '实际产量', trend.value.actual || []),
   ],
 }))
 

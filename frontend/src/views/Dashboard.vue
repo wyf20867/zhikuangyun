@@ -109,9 +109,18 @@ import {
   TooltipComponent,
   LegendComponent,
   TitleComponent,
+  AxisPointerComponent,
 } from 'echarts/components'
 import { dashboardOverview } from '@/api'
 import mineHero from '@/assets/mine-hero.png'
+import {
+  TREND_TOOLTIP,
+  TREND_LEGEND_ITEM,
+  TREND_AXIS_LINE,
+  TREND_AXIS_LABEL,
+  TREND_SPLIT_LINE,
+  trendSeries,
+} from '@/utils/chartPalette'
 
 use([
   CanvasRenderer,
@@ -121,6 +130,7 @@ use([
   TooltipComponent,
   LegendComponent,
   TitleComponent,
+  AxisPointerComponent,
 ])
 
 const loading = ref(false)
@@ -180,39 +190,26 @@ const metrics = computed(() => [
 const trendOption = computed(() => {
   const trend = overview.value.trend || { dates: [], plan: [], actual: [] }
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['计划产量', '实际产量'], textStyle: { color: '#4b5563' } },
+    tooltip: TREND_TOOLTIP,
+    legend: { ...TREND_LEGEND_ITEM, data: ['计划产量', '实际产量'] },
     grid: { left: 50, right: 24, top: 40, bottom: 30 },
     xAxis: {
       type: 'category',
       data: trend.dates || [],
-      axisLine: { lineStyle: { color: '#d3d7de' } },
-      axisLabel: { color: '#6b7280' },
+      axisLine: TREND_AXIS_LINE,
+      axisLabel: TREND_AXIS_LABEL,
     },
     yAxis: {
       type: 'value',
       name: '吨',
-      axisLine: { lineStyle: { color: '#d3d7de' } },
-      axisLabel: { color: '#6b7280' },
-      splitLine: { lineStyle: { color: 'rgba(31,36,48,.06)' } },
+      nameTextStyle: { color: '#9aa1ad', padding: [0, 0, 0, -28] },
+      axisLine: TREND_AXIS_LINE,
+      axisLabel: TREND_AXIS_LABEL,
+      splitLine: TREND_SPLIT_LINE,
     },
     series: [
-      {
-        name: '计划产量',
-        type: 'line',
-        smooth: true,
-        data: trend.plan || [],
-        itemStyle: { color: '#9aa1ad' },
-        areaStyle: { color: 'rgba(154,161,173,.15)' },
-      },
-      {
-        name: '实际产量',
-        type: 'line',
-        smooth: true,
-        data: trend.actual || [],
-        itemStyle: { color: '#2f6b9d' },
-        areaStyle: { color: 'rgba(107,114,128,.2)' },
-      },
+      trendSeries('plan', '计划产量', trend.plan || []),
+      trendSeries('actual', '实际产量', trend.actual || []),
     ],
   }
 })
@@ -450,7 +447,22 @@ onBeforeUnmount(() => {
   font-weight: 600;
   margin-bottom: 8px;
 }
-.chart-title .el-icon { color: #2f6b9d; }
+/* 标题加一条蓝→橙渐变竖线，图标加同色系浅底衬，与趋势图配色呼应 */
+.chart-title::before {
+  content: '';
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
+  flex: none;
+  background: linear-gradient(180deg, #2f7de1, #e6a23c);
+}
+.chart-title .el-icon {
+  color: #2f7de1;
+  padding: 4px;
+  border-radius: 6px;
+  box-sizing: content-box;
+  background: linear-gradient(135deg, rgba(47,125,225,.12), rgba(230,162,60,.12));
+}
 .chart {
   height: 320px;
   width: 100%;

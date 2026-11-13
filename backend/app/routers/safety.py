@@ -15,6 +15,7 @@ from app.schemas.safety import (
 )
 from app.schemas.common import ok, page_result
 from app.services.renumber import renumber_by_time
+from app.services import safety_refresh
 
 router = APIRouter(prefix="/safety", tags=["安全监测"])
 
@@ -40,8 +41,7 @@ def report(
     db.commit()
     db.refresh(metric)
     # 超限自动生成报警
-    thresholds = {"瓦斯": 1.0, "一氧化碳": 24.0, "粉尘": 4.0}
-    limit = thresholds.get(body.metric_type)
+    limit = safety_refresh.ALERT_THRESHOLDS.get(body.metric_type)
     if limit and float(body.metric_value) > limit:
         alert = Alert(
             mine_id=effective_mine(user, body.mine_id),
@@ -56,6 +56,8 @@ def report(
     # 编号规则：按采集时间倒序重排，最新记录成为 ID=1
     renumber_by_time(db, SafetyMetric, "collect_time")
     renumber_by_time(db, Alert, "alert_time")
+    # 容量上限：任何写入口都不得让监测记录超过 3000 条，超出按采集时间删最旧
+    safety_refresh.trim_metrics(db)
     return ok({"id": db.query(SafetyMetric).order_by(SafetyMetric.id).first().id})
 
 
@@ -287,7 +289,7 @@ def list_metrics(
         {
             "id": m.id, "mine_id": m.mine_id, "zone_code": m.zone_code,
             "metric_type": m.metric_type, "metric_value": float(m.metric_value),
-            "unit": m.unit,
+            "unit": m.unit, "source": m.source or "manual",
             "collect_time": m.collect_time.strftime("%Y-%m-%d %H:%M:%S") if m.collect_time else None,
         }
         for m in rows
@@ -314,8 +316,7 @@ def create_metric(
     db.commit()
     db.refresh(metric)
 
-    thresholds = {"瓦斯": 1.0, "一氧化碳": 24.0, "粉尘": 4.0}
-    limit = thresholds.get(body.metric_type)
+    limit = safety_refresh.ALERT_THRESHOLDS.get(body.metric_type)
     if limit and float(body.metric_value) > limit:
         db.add(Alert(
             mine_id=effective_mine(user, body.mine_id),
@@ -329,6 +330,8 @@ def create_metric(
     # 编号规则：按采集时间倒序重排，最新记录成为 ID=1
     renumber_by_time(db, SafetyMetric, "collect_time")
     renumber_by_time(db, Alert, "alert_time")
+    # 容量上限：任何写入口都不得让监测记录超过 3000 条，超出按采集时间删最旧
+    safety_refresh.trim_metrics(db)
     return ok({"id": db.query(SafetyMetric).order_by(SafetyMetric.id).first().id})
 
 
@@ -363,3 +366,32 @@ def delete_metric(
     db.delete(metric)
     db.commit()
     return ok({"message": "指标记录已删除"})
+
+
+# ============ 每日自动刷新与 3000 条容量上限 ============
+
+
+@router.get("/refresh-status", summary="查询监测数据自动刷新状态")
+def get_refresh_status(_=Depends(_guard)):
+    """开关、每日时间、批量、上限、当前/自动生成条数、上次与下次刷新时间。"""
+    return ok(safety_refresh.refresh_status())
+
+
+@router.post("/refresh", summary="刷新监测数据（当日批次补跑，幂等）")
+def refresh_now(
+    force: bool = Query(False, description="true=强制再生成一批演示数据，仅 admin 可用"),
+    db: Session = Depends(get_db),
+    user: User = Depends(_guard),
+):
+    """普通刷新不会新增记录：当天已有批次就跳过，只做上限裁剪与列表重载。
+
+    force=true 才生成一批，专门用于演示「超过 3000 条删最旧」，
+    且仅 admin 可用，避免安全员误点把演示数据越刷越多。
+    """
+    if force and user.role != "admin":
+        raise HTTPException(status_code=403, detail="只有管理员可以生成演示数据")
+    result = safety_refresh.refresh_daily(db, run_type="manual", force=force)
+    message = "今日已刷新过，未新增记录" if result.get("skipped") else "监测数据已生成一批"
+    if result.get("alerts_created"):
+        message += f"，新增 {result['alerts_created']} 条超限报警"
+    return ok(result, message)

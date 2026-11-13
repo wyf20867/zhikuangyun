@@ -64,12 +64,18 @@ service.interceptors.response.use(
       }
     } else {
       let msg
+      const detail = error.response?.data?.detail || error.response?.data?.message
       if (status === 502 || status === 503 || status === 504) {
-        msg = '后端服务暂不可用，请稍后重试（Docker 部署请确认容器已启动）'
+        msg = '后端服务未响应：请确认 8010 端口的后端已启动（本地运行 start.bat；Docker 部署请确认容器已启动）'
       } else if (!error.response) {
         msg = '网络连接失败，请检查服务是否已启动'
+      } else if (status === 404 && /^not found$/i.test(String(detail))) {
+        // FastAPI 默认 404 只回 "Not Found"，直接弹出来看不出是哪个接口、为什么挂。
+        // 补上请求路径，并提示最常见原因：新增路由后后端进程没重启。
+        const api = error.config?.url || '未知路径'
+        msg = `接口不存在（404）：${api}；若为新增接口，请重启后端服务`
       } else {
-        msg = error.response?.data?.detail || error.response?.data?.message || error.message
+        msg = detail || error.message
       }
       if (!silent) showErrorOnce(msg || '网络异常')
     }

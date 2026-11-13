@@ -27,6 +27,45 @@ def list_actions(db: Session = Depends(get_db), _=Depends(_guard)):
     ])
 
 
+@router.get("/suggest", summary="搜索框候选值（按实际日志去重聚合）")
+def suggest_keywords(db: Session = Depends(get_db), _=Depends(_guard)):
+    """给搜索框提供「可选择」的真实候选：操作内容 / 对象 / 账号 / 操作人 / 模块 / 接口。
+
+    候选全部来自日志表本身，按出现次数聚合去重，不预置、不伪造；
+    可见范围与日志列表一致（仅 admin），每类最多 60 个、合计最多 200 条。
+    """
+    fields = [
+        (OperationLog.description, "操作内容"),
+        (OperationLog.target, "对象"),
+        (OperationLog.username, "账号"),
+        (OperationLog.real_name, "操作人"),
+        (OperationLog.module, "模块"),
+        (OperationLog.path, "接口"),
+    ]
+    merged: dict[str, dict] = {}
+    for column, label in fields:
+        rows = (
+            db.query(column, func.count(OperationLog.id).label("cnt"))
+            .filter(column.isnot(None), column != "")
+            .group_by(column)
+            .order_by(desc("cnt"))
+            .limit(60)
+            .all()
+        )
+        for value, count in rows:
+            text = str(value).strip()
+            if not text:
+                continue
+            item = merged.get(text)
+            if item is None:
+                merged[text] = {"value": text, "type": label, "count": int(count)}
+            elif int(count) > item["count"]:
+                item["count"] = int(count)
+                item["type"] = label
+    items = sorted(merged.values(), key=lambda x: (-x["count"], x["value"]))[:200]
+    return ok(items)
+
+
 @router.get("", summary="分页查询操作日志")
 def list_logs(
     page: int = Query(1, ge=1),

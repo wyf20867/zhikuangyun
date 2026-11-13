@@ -119,6 +119,14 @@
           />
         </div>
       </el-tab-pane>
+
+      <!-- 操作日志：原侧边栏独立入口已并入系统管理，排在「矿山管理」之后 -->
+      <el-tab-pane name="logs" lazy>
+        <template #label>
+          <span class="tab-label"><el-icon><Tickets /></el-icon> 操作日志</span>
+        </template>
+        <Logs embedded />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 用户弹窗 -->
@@ -207,11 +215,12 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Refresh, Plus, Edit, Delete } from '@element-plus/icons-vue'
+import { Search, Refresh, Plus, Edit, Delete, Tickets } from '@element-plus/icons-vue'
 import {
   listUsers, createUser, updateUser, deleteUser,
   listMines, createMine, updateMine, deleteMine,
 } from '@/api'
+import Logs from '@/views/Logs.vue'
 
 const activeTab = ref('users')
 

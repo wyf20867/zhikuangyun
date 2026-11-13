@@ -5,8 +5,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import Base, engine
+import app.models  # noqa: F401 —— 确保所有 ORM 表（含刷新日志表）在 create_all 前注册
 from app.routers import auth, safety, personnel, operations, production, devices, dashboard, system, agent
 from app.routers import agent_online, agent_vector, agent_doc, agent_eval, agent_agent, model_service, logs
+from app.routers import agent_multi
+from app.routers import mcp
 from app.core.audit import AuditLogMiddleware
 
 
@@ -73,6 +76,29 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001
         pass
 
+    # 兼容旧库：t_safety_metric 可能缺少 source 列（区分人工录入 / 每日自动刷新）
+    try:
+        from sqlalchemy import inspect, text
+
+        cols = {c["name"] for c in inspect(engine).get_columns("t_safety_metric")}
+        if "source" not in cols:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "ALTER TABLE t_safety_metric ADD COLUMN source VARCHAR(16) "
+                    "NOT NULL DEFAULT 'manual'"
+                ))
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 安全监测每日自动刷新：启动先按上限清理一次历史数据，再拉起后台调度线程。
+    # 首次启动 / 服务停机跨过刷新点时，按配置补跑当天批次（幂等，不会重复生成）。
+    try:
+        from app.services import safety_refresh
+
+        safety_refresh.start_scheduler()
+    except Exception:  # noqa: BLE001
+        pass
+
     # 预热检索语料快照：把条文/分块的文本、分词与向量矩阵提前装进内存，
     # 避免服务启动后第一次检索要等 100ms 以上的构建；失败不影响启动。
     try:
@@ -98,6 +124,13 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001
         pass
     yield
+    # 关闭后台刷新线程（uvicorn 退出 / TestClient 结束时）
+    try:
+        from app.services import safety_refresh
+
+        safety_refresh.stop_scheduler()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 app = FastAPI(
@@ -135,8 +168,10 @@ app.include_router(agent_vector.router, prefix=API_PREFIX)
 app.include_router(agent_doc.router, prefix=API_PREFIX)
 app.include_router(agent_eval.router, prefix=API_PREFIX)
 app.include_router(agent_agent.router, prefix=API_PREFIX)
+app.include_router(agent_multi.router, prefix=API_PREFIX)
 app.include_router(model_service.router, prefix=API_PREFIX)
 app.include_router(logs.router, prefix=API_PREFIX)
+app.include_router(mcp.router, prefix=API_PREFIX)
 
 
 @app.get("/", tags=["默认"])

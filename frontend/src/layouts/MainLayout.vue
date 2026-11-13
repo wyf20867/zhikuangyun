@@ -127,10 +127,11 @@ const allMenus = [
     title: '智能体平台',
     collapsible: true,
     items: [
-      { path: '/agent-runs', title: '运行记录', icon: 'Tickets', roles: ['admin', 'safety', 'dispatcher', 'maintainer'] },
+      { path: '/multi-agent', title: '多智能体协同研判', icon: 'Connection', roles: ['admin', 'safety', 'dispatcher', 'maintainer'] },
       { path: '/agent-eval', title: '问答评估', icon: 'DataAnalysis', roles: ['admin'] },
       { path: '/models', title: '模型服务管理', icon: 'Cpu', roles: ['admin'] },
       { path: '/orchestration', title: '智能体编排', icon: 'Share', roles: ['admin'] },
+      { path: '/mcp', title: 'MCP 协议服务', icon: 'Link', roles: ['admin'] },
     ],
   },
   {
@@ -155,7 +156,6 @@ const allMenus = [
     title: '系统管理',
     items: [
       { path: '/system', title: '用户与矿区', icon: 'User', roles: ['admin'] },
-      { path: '/logs', title: '操作日志', icon: 'Tickets', roles: ['admin'] },
     ],
   },
 ]

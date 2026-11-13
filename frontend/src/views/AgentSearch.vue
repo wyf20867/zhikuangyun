@@ -649,7 +649,7 @@ const results = ref([])
 const loading = ref(false)
 const searched = ref(false)
 const histDrawer = ref(false) // 历史记录抽屉
-const freeOpen = ref(true) // 自由检索（R-04）面板折叠状态
+const freeOpen = ref(false) // 自由检索（R-04）面板折叠状态，进入页面默认收起
 
 // 用例行展开后的检索候选缓存：{ caseId: candidates[] } / { caseId: loadingBool }
 const caseHits = ref({})
