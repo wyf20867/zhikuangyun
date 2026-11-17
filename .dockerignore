@@ -1,0 +1,26 @@
+# ===== 云托管构建上下文忽略规则（构建上下文=项目根目录） =====
+# 依赖：镜像内重新安装
+node_modules
+.venv
+venv
+__pycache__
+*.pyc
+
+# 前端构建产物：镜像内重新构建
+frontend/dist
+
+# 数据与密钥
+*.db
+data
+backend/data
+.env
+
+# 测试/文档/杂项（不参与运行）
+backend/tests
+.git
+.gitignore
+logs
+docs
+提交材料
+.DS_Store
+*.md

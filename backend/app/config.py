@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
     JWT_REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080
+
+    # ---- 初始演示账号口令（仅 init_db 首次建库时写入；公网部署务必用环境变量覆盖）----
+    # 默认值与历史保持一致，保证本地 start.bat 流程不变；线上在云托管环境变量里改掉。
+    ADMIN_PASSWORD: str = "admin123"
+    SAFETY_PASSWORD: str = "safety123"
+    DISPATCHER_PASSWORD: str = "disp123"
+    MAINTAINER_PASSWORD: str = "maint123"
     # 服务
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 8000

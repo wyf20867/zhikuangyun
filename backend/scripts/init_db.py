@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.database import Base, engine, SessionLocal
+from app.config import settings
 from app.core.security import hash_password
 from app.models import User, Mine, SafetyMetric, PersonnelTrack, OperationTask, ProductionPlan, Device, Alert, SpecArticle, QaLog
 from app.data.spec_seed import SPEC_ARTICLES
@@ -29,11 +30,13 @@ def init_db():
             mine = db.query(Mine).first()
 
         if db.query(User).count() == 0:
+            # 初始口令从环境变量读取（见 app/config.py），默认值与历史一致；
+            # 公网部署务必在云托管环境变量中覆盖 ADMIN_PASSWORD 等，避免用默认口令。
             users = [
-                User(username="admin", password_hash=hash_password("admin123"), real_name="系统管理员", role="admin", mine_id=mine.id, phone="13800000001", status=1),
-                User(username="safety", password_hash=hash_password("safety123"), real_name="王建国", role="safety", mine_id=mine.id, phone="13800000002", status=1),
-                User(username="dispatcher", password_hash=hash_password("disp123"), real_name="李强", role="dispatcher", mine_id=mine.id, phone="13800000003", status=1),
-                User(username="maintainer", password_hash=hash_password("maint123"), real_name="赵工", role="maintainer", mine_id=mine.id, phone="13800000004", status=1),
+                User(username="admin", password_hash=hash_password(settings.ADMIN_PASSWORD), real_name="系统管理员", role="admin", mine_id=mine.id, phone="13800000001", status=1),
+                User(username="safety", password_hash=hash_password(settings.SAFETY_PASSWORD), real_name="王建国", role="safety", mine_id=mine.id, phone="13800000002", status=1),
+                User(username="dispatcher", password_hash=hash_password(settings.DISPATCHER_PASSWORD), real_name="李强", role="dispatcher", mine_id=mine.id, phone="13800000003", status=1),
+                User(username="maintainer", password_hash=hash_password(settings.MAINTAINER_PASSWORD), real_name="赵工", role="maintainer", mine_id=mine.id, phone="13800000004", status=1),
             ]
             db.add_all(users); db.commit()
             db.refresh(users[1]); db.refresh(users[2])
