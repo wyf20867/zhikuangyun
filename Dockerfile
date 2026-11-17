@@ -38,6 +38,8 @@ ENV EMBED_CACHE_DIR=/app/.model_cache/fastembed
 # SQLite 绝对路径（落进 /app/data，配合云端挂载持久化）
 ENV DATABASE_URL=sqlite:////app/data/zhikuangyun.db
 ENV PYTHONUNBUFFERED=1
+# 强制 UTF-8：slim 容器默认 C locale(ASCII)，中文日志/AI 流式问答会触发 UnicodeEncodeError
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 
 # 前端构建产物
 COPY --from=fe-build /fe/dist /usr/share/nginx/html

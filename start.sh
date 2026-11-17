@@ -1,6 +1,12 @@
 #!/bin/sh
 set -e
 
+# 强制 UTF-8：slim 容器默认 C locale(ASCII)，中文日志/问答会触发 UnicodeEncodeError
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+
 # 初始化数据库：建表 + 写入 admin/演示数据，已存在则跳过
 python -m scripts.init_db
 
