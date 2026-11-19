@@ -112,7 +112,7 @@ frontend/src/
 | 项目三 | 6 个只读工具、Qwen `tool_choice=auto` 自实现 ReAct 循环、多步结果回灌、SSE 工具轨迹、AgentRun 运行记录、LangSmith 可选追踪 | 让模型根据任务自主选择工具，用真实工具结果完成多步任务 | 独立新增 `routers/agent_agent.py` 与 `core/tools.py`，RAG 内核未改；前端整合为单一入口 |
 | 项目四 | 完整用户流程与运行记录页；补齐工具级角色权限、Pydantic 参数强校验、结构化失败判定、总超时与明确终止、有限重试、记录脱敏与用户隔离；可复现部署与四阶段交付文档 | 统一权限口径、消除「失败被标成成功」与越权风险，使各模块协同形成可实际使用的系统 | 工具返回类型改为 `ToolResult`，`t_agent_run` 增 4 列并提供幂等 `ALTER TABLE` 补丁；业务与 RAG 内核零改动 |
 
-**后续扩展（不计入必过项）**：多智能体协同研判（协调 + 3 专业子 Agent + 审核，共享事实板）与 MCP 协议层（JSON-RPC / tools / resources / prompts，三种传输）。两者均独立新增，未改动项目三 A-01~A-08 的默认主链路；详见 `docs/README.md` 7.9 节。
+**后续扩展（不计入必过项）**：多智能体协同研判（协调 + 3 专业子 Agent + 审核，共享事实板）与 MCP 协议层（JSON-RPC / tools / resources / prompts，三种传输）。两者均独立新增，未改动项目三 A-01~A-08 的默认主链路；详见 `README.md` 7.9 节。
 
 **本人负责模块**：待学生按实际情况填写确认（例如：后端全部模块 / 前端全部页面 / 文档与验证）。
 **本人完成的关键代码/设计**：待学生按实际情况填写确认（建议写明 `core/tools.py` 工具契约、`routers/agent_agent.py` 执行循环、`core/vector_store.py` 检索内核、`Agent.vue` 流式交互等具体文件，便于现场代码阅读抽查）。

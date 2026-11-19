@@ -28,9 +28,10 @@
 | 4 | 无人化作业 | `/operations` | Operations.vue | 任务 CRUD、类型↔设备编号强校验、2 天自动完成 | admin, dispatcher |
 | 5 | 生产调度 | `/production` | Production.vue | 产量计划 CRUD、按日惰性推进、趋势统计 | admin, dispatcher |
 | 6 | 设备运维 | `/devices` | Devices.vue | 设备台账 CRUD、健康度按日衰减、状态统计 | admin, maintainer |
-| 7 | 规范问答助手 | `/agent` | Agent.vue | RAG + Agent 统一链路：模型自主调用 6 个工具、多步推理、引用与工具轨迹 | 全部 |
-| 8 | 检索与评估 | `/agent-eval` | AgentSearch.vue | 独立检索（可调 K / 模式 / 权重）+ 固定题集跑分、规则矩阵、对比视图 | admin |
-| 9 | 系统管理 | `/system` | System.vue | 矿山、用户、角色的增删改查 | admin |
+| 7 | 规范问答助手 | `/agent` | Agent.vue | RAG + Agent 统一链路：模型自主调用 6 个工具、多步推理、引用与工具轨迹；回答按「结论 / 依据 / 提示」三段式呈现，工具明细可折叠；会话历史服务端持久化（换设备不丢失） | 全部 |
+| 8 | 多智能体协同研判 | `/multi-agent` | MultiAgent.vue | 协调 + 专业子 Agent + 审核的多角色协同：共享事实板、并行子任务、汇总审核，全过程可视化 | 全部 |
+| 9 | 检索与评估 | `/agent-eval` | AgentSearch.vue | 独立检索（可调 K / 模式 / 权重）+ 固定题集跑分、规则矩阵、对比视图 | admin |
+| 10 | 系统管理 | `/system` | System.vue | 矿山、用户、角色的增删改查 | admin |
 
 其余页面：文档列表 `/agent-docs`、模型服务 `/models`、智能体编排 `/orchestration`、MCP 协议服务 `/mcp`（仅 admin 可见后三者）。智能体编排页除流程配置外，新增「七大智能体架构 · 选型对照」展示区：Single Agent、ReAct、Plan & Execute、Orchestrator + Workers、Router + Skills、Blackboard、Graph / Workflow，逐一标注本项目「已落地 / 部分借鉴 / 未采用」与代码证据，用于架构选型讲解（该页是配置与说明，不是可执行图编排引擎）。操作日志已并入「系统管理」页的第三个 Tab（排在「矿山管理」之后），侧边栏不再单列入入口，`/logs` 仍可直接访问。
 
@@ -85,36 +86,37 @@
 zhikuangyun/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                入口：建表、旧库兼容补丁、CORS、注册 16 个路由（前缀 /api/v1）
+│   │   ├── main.py                入口：建表、旧库兼容补丁、CORS、注册 19 个路由（前缀 /api/v1）
 │   │   ├── config.py              配置：读取 .env，支持环境变量覆盖
 │   │   ├── database.py            引擎与会话
-│   │   ├── models/                22 个 ORM 模型：业务实体 + RAG / 评估 / Agent / 安全刷新日志
+│   │   ├── models/                25 个 ORM 模型：业务实体 + RAG / 评估 / Agent / 多智能体 / 会话 / 安全刷新日志
 │   │   ├── schemas/               Pydantic 请求与响应模型
-│   │   ├── routers/               16 个路由模块：auth/safety/personnel/operations/
+│   │   ├── routers/               19 个路由模块：auth/safety/personnel/operations/
 │   │   │                          production/devices/dashboard/system/logs/
 │   │   │                          agent/agent_online/agent_vector/agent_doc/
-│   │   │                          agent_eval/agent_agent/model_service
+│   │   │                          agent_eval/agent_agent/agent_multi/agent_session/
+│   │   │                          model_service/mcp
 │   │   ├── services/              业务逻辑层：production/devices/operation/renumber/safety_refresh
 │   │   └── core/                  security/deps/embedding/vector_store/chunker/
 │   │                             tools/apispace/observ/search_cache/audit/zones
 │   ├── data/zhikuangyun.db        SQLite 数据库文件（首次启动生成，gitignored）
 │   ├── eval/                      RAG 固定评测问题集（21 题）与跑分报告
 │   ├── scripts/                   init_db / build_vector_index / eval_rag / refresh_*
-│   ├── tests/                     pytest：项目一基础 4 项 + Agent 14 项 + 安全刷新 8 项 = 26 项
+│   ├── tests/                     pytest：基础 4 + Agent 14 + MCP 12 + 多智能体 7 + 安全刷新 13 = 50 项
 │   ├── requirements.txt
 │   └── .env.example               配置样例（含 DASHSCOPE / APISPACE / LangSmith / 安全刷新参数）
 ├── frontend/
 │   ├── src/
-│   │   ├── views/                 15 个页面（见功能清单）
+│   │   ├── views/                 16 个页面（见功能清单）
 │   │   ├── api/                    axios 接口封装
 │   │   ├── router/                路由 + beforeEach 鉴权与角色守卫
 │   │   ├── stores/                Pinia（auth、agentRun）
 │   │   └── layouts/               MainLayout（左侧菜单按角色过滤）
 │   └── package.json
-├── docs/                         README / design / 迭代说明二·三·四 / 验收记录 / RAG 设计
+├── docs/                         design / 迭代说明二·三·四 / 验收记录 / RAG 设计 / 智能体流程图
 ├── docker-compose.yml            Docker 编排（backend / frontend，含 healthcheck）
 ├── start.bat / stop.bat           一键启停（Windows）
-└── README.md                     本文档位于 docs/
+└── README.md                     本文档（项目根）
 ```
 
 > 说明：根目录 `.venv`（Python 环境）与 `.model_cache/fastembed`（离线向量模型，约 90 MB）均被 `.gitignore` 忽略。`start.bat` 优先使用 `.venv`；Docker 部署改用命名卷 `embed-cache` 持久化模型缓存，**不依赖任何宿主机绝对路径**。
@@ -155,7 +157,7 @@ copy .env.example .env     # Windows：copy；Linux/macOS：cp .env.example .env
 | `DATABASE_URL` | 数据库连接；切 MySQL 改此行 | `sqlite:///./data/zhikuangyun.db` |
 | `JWT_SECRET_KEY` | JWT 签名密钥 | **必须自行更换** |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 访问令牌有效期 | 1440（24 小时） |
-| `APP_HOST` / `APP_PORT` | 监听地址与端口 | `0.0.0.0` / `8010` |
+| `APP_HOST` / `APP_PORT` | 监听地址与端口 | 代码默认 `0.0.0.0` / `8000`；`.env.example` 样例与 `start.bat` 设为 `8010` |
 | `CORS_ORIGINS` | 允许的前端源，逗号分隔 | `http://localhost:5173,...` |
 | `DASHSCOPE_API_KEY` / `DASHSCOPE_MODEL` | 在线大模型密钥与模型（Agent / 在线 RAG 必需） | 空 / `qwen3.8-max` |
 | `APISPACE_TOKEN` | 气象灾害预警、分钟级降水预报两个外部工具 | 空（明确报错，不伪造数据） |
@@ -246,8 +248,8 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 ### 7.4 评测记录
 
-- 问题集：`../backend/eval/rag_eval_set.json`（v2.0，21 题；其中基线 10 题为 6 直接 + 2 同义改写 + 2 资料外）
-- 报告：`../backend/eval/rag_eval_report.md`（2026-10-29 的 **10 题基线**运行结果，含检索命中率、有依据回答比例、三种模式对比）
+- 问题集：`backend/eval/rag_eval_set.json`（v2.0，21 题；其中基线 10 题为 6 直接 + 2 同义改写 + 2 资料外）
+- 报告：`backend/eval/rag_eval_report.md`（2026-10-29 的 **10 题基线**运行结果，含检索命中率、有依据回答比例、三种模式对比）
 - 题集后来扩充到 21 题，报告未重跑，答辩时需说明版本演进；评估脚本只跑离线链路、不调用大模型。
 
 ### 7.5 向量化与向量存储（设计说明）
@@ -333,7 +335,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 **Agent 接入**：`POST /agent/ask-agent` 增加可选 `tool_source=mcp`（默认 `local`，原链路零改动）；mcp 模式下 `tools/list` 的 schema 喂给模型，每次执行走 `tools/call`，SSE 新增 `type=mcp` 握手事件与 `source=mcp` 标记，`t_agent_run.tool_trace` 记录来源。前端「智能问答」页可切换工具来源；「MCP 协议服务」页可现场跑握手、调工具、读资源、取提示词并逐帧查看 JSON-RPC 报文。
 
-**实测**：协议 12 个用例 + 全量 `pytest` **54 passed**；真模型一次问答 59.5 s，**7 次工具调用全部 `source=mcp`**，`status=success`，落库 2261 字答案；三种传输握手均成功（inprocess 5 ms / http 110 ms / stdio 2.7 s）。
+**实测**：协议 12 个用例 + 全量 `pytest` **50 passed**；真模型一次问答 59.5 s，**7 次工具调用全部 `source=mcp`**，`status=success`，落库 2261 字答案；三种传输握手均成功（inprocess 5 ms / http 110 ms / stdio 2.7 s）。
 
 **答辩口径**：验收标准第 186 行允许自行实现工具调用循环，第 215 行不要求特定框架，第 279 行写明「安装某个框架不单独加分」。价值落在**运行时工具发现、跨进程复用、模型与工具解耦**；默认链路仍是 local，也不能把「智能体编排」页或 6 个 `agent*.py` 路由说成 MCP。
 
@@ -354,6 +356,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | `/agent` | `POST /ask`（离线）、`POST /ask-hybrid`、`POST /ask-online`（SSE）、`POST /ask-agent`（SSE）、`GET /history`、`GET /hot-questions` |
 | `/agent` 检索与资料 | `POST /search`（独立检索）、`GET /vector-status`、`POST /reindex`、`/documents` CRUD 与分块、`/articles` CRUD |
 | `/agent` 评估与记录 | `/eval/*`（用例、运行、对比、人工评价）、`GET /agent/agent-runs`（按用户隔离） |
+| `/agent` 会话历史 | `GET /agent/sessions`（列表）、`GET /agent/sessions/{sid}`、`PUT /agent/sessions/{sid}`（upsert）、`DELETE /agent/sessions/{sid}`（按用户隔离，服务端持久化） |
 | `/model-service` | 服务商 CRUD、连接测试、编排配置 |
 | `/mcp` | `POST /mcp`（Streamable HTTP JSON-RPC）、`GET /status`、`/meta`、`/tools`、`/resources`、`/prompts`、`POST /invoke`、`/resources/read`、`/prompts/get`、`GET /trace` |
 
@@ -374,7 +377,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | R-06 引用来源 | `vector_store.to_citation()`，前端可点击回溯原文 |
 | R-07 资料不足不伪造 | `routers/agent.py` 低分档返回「未检索到可靠依据」且不展示弱引用 |
 | R-08 索引同步 | `vector_store.delete_doc_vecs()` / `reindex_chunks()` + 缓存签名失效 |
-| R-09 固定评测集 | `../backend/eval` + `routers/agent_eval.py` |
+| R-09 固定评测集 | `backend/eval` + `routers/agent_eval.py` |
 | A-01~A-03 工具与多步 | `core/tools.py` 六个工具、`routers/agent_agent.py` 的 `tool_choice=auto` 与 `role=tool` 回灌 |
 | A-04 参数与权限 | `core/tools.py` 的 `TOOL_ARGS_MODELS` / `check_tool_permission` / `effective_mine` |
 | A-05~A-06 边界与失败 | `routers/agent_agent.py` 的 `MAX_TOOL_ROUNDS` / `AGENT_TOTAL_TIMEOUT` / `MAX_CONSECUTIVE_FAILURES` / `ToolResult` |
@@ -392,7 +395,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 3. **矿山级数据隔离已启用**：非 admin 忽略传入 `mine_id`、只看自身所属矿山；Agent 工具另叠加角色级校验。
 4. **演示条文为节选（32 条）**，资料外问题会明确提示未检索到；PDF 引用只到「资料名 + 片段编号」，**无页码元数据**。
 5. **在线与离线检索口径不一致**：`ask-online` 用 `search_all` 纯语义召回且无低分阈值过滤，与离线 `run_search` 的混合检索不同；资料外问题依赖提示词软约束。
-6. **自动化测试**：`backend/tests` 共 18 个 pytest 用例（项目一基础 4 + Agent 14）；业务 CRUD、分页非法参数、状态机仍缺自动化覆盖，靠现场演示验证。
+6. **自动化测试**：`backend/tests` 共 50 个 pytest 用例（基础 4 + Agent 14 + MCP 12 + 多智能体 7 + 安全刷新 13）；业务 CRUD、分页非法参数、状态机仍缺自动化覆盖，靠现场演示验证。
 7. **在线问答与 Agent 需自备密钥**：`DASHSCOPE_API_KEY` 缺失时 Agent 降级为本地 RAG（不产生工具调用）；APISpace 两接口需分别订阅 `APISPACE_TOKEN`。
 8. **惰性结算**：状态推进发生在查询时，长期不访问的任务不会自动完成；作业任务状态枚举无「失败」，不绑定真实设备执行结果。
 9. **幂等与重试**：资料上传有 SHA-256 查重（409）与事务保护；业务写接口尚无全局幂等键与自动重试。
@@ -409,5 +412,5 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | 登录后立刻掉线 | 检查 `JWT_SECRET_KEY` 是否变更后未重启；令牌默认 24 小时有效 |
 | Agent 只回答、不调用工具 | 检查 `DASHSCOPE_API_KEY` 或「模型服务管理」默认服务商；缺密钥时前端自动降级本地 RAG |
 | 外部预警/降水工具报失败 | 确认 `APISPACE_TOKEN` 已配置且两个接口分别订阅；工具会如实报错，不会伪造数据 |
-| 数据库想重来 | 删除 `../backend/data/zhikuangyun.db` 后重跑 `python scripts/init_db.py` |
+| 数据库想重来 | 删除 `backend/data/zhikuangyun.db` 后重跑 `python scripts/init_db.py` |
 | 前端改了没生效 | 确认 Vite 开发服务器在运行；生产模式需 `npm run build` |
