@@ -22,15 +22,25 @@
             <div class="msg-main">
               <div v-if="m.role !== 'user'" class="bot-name">智矿云助手</div>
               <div class="bubble">
-                <!-- 工具调用步骤（智能体模式）：模型每调一次工具展示一行 -->
+                <!-- 工具调用步骤（智能体模式）：默认折叠成一行汇总，点开才逐条看 -->
                 <div v-if="m.tools && m.tools.length" class="tool-steps">
-                  <div v-for="(t, idx) in m.tools" :key="idx" class="tool-step">
-                    <span class="tool-tag">
+                  <div class="tool-summary" @click="toggleToolSteps(m)">
+                    <span class="tool-summary-label">
                       <el-icon class="tool-ico"><SetUp /></el-icon>
-                      {{ toolName(t.name) }}
+                      调用了 {{ m.tools.length }} 个工具
                     </span>
-                    <span v-if="t.source === 'mcp'" class="mcp-mini-tag">MCP</span>
-                    <span class="tool-args muted">{{ toolArgsText(t) }}</span>
+                    <span class="tool-summary-names muted">{{ toolSummaryText(m.tools) }}</span>
+                    <span class="tool-summary-toggle">{{ m.toolsOpen ? '收起' : '展开明细' }}</span>
+                  </div>
+                  <div v-show="m.toolsOpen" class="tool-detail-list">
+                    <div v-for="(t, idx) in m.tools" :key="idx" class="tool-step">
+                      <span class="tool-tag">
+                        <el-icon class="tool-ico"><SetUp /></el-icon>
+                        {{ toolName(t.name) }}
+                      </span>
+                      <span v-if="t.source === 'mcp'" class="mcp-mini-tag">MCP</span>
+                      <span class="tool-args muted">{{ toolArgsText(t) }}</span>
+                    </div>
                   </div>
                 </div>
 
@@ -480,6 +490,7 @@ import {
   agentAskHybrid, agentVectorStatus, agentReindex,
   agentDocList, agentDocUpload, agentDocChunks, agentDocDelete, agentDocReindex,
   agentArticleList,
+  agentSessions, agentSessionUpsert, agentSessionDelete,
 } from '@/api'
 
 const msgBox = ref(null)
@@ -497,8 +508,9 @@ const mode = ref('agent')
 const aiAvailable = ref(false)
 // 在线模式流式阶段：thinking = 深度推理中，answer = 生成回答中
 const stage = ref('thinking')
-// 深度思考开关：关闭后不展示思维链，正文直接流式输出（选择记在本地，刷新后保留）
-const deepThink = ref(localStorage.getItem('zk_deep_think') !== '0')
+// 深度思考开关：默认关闭，正文直接流式输出，避免推理轨迹占满屏幕；
+// 需要展示思维链时手动打开（选择记在本地，刷新后保留）
+const deepThink = ref(localStorage.getItem('zk_deep_think') === '1')
 // 工具来源：默认 local（项目三 A-01~A-08 原链路）；mcp 走标准协议握手
 const toolSource = ref('local')
 function onDeepThinkChange(v) {
@@ -682,14 +694,61 @@ function saveMessages(forceSource, forceMode) {
   upsertSession(forceSource, forceMode)
 }
 
-// 会话历史：一次对话（提问 → 新建对话前）= 一条记录，按账号隔离、单一桶存 localStorage
+// 会话历史：一次对话（提问 → 新建对话前）= 一条记录。
+// 改为服务端读写（t_agent_session，按用户隔离）：换浏览器 / 清缓存 / 换设备都不丢失。
+// localStorage 仅作首屏兜底缓存；首屏从服务端加载后覆盖，并把旧本地会话一次性迁移上去。
 const SESSIONS_KEY = scopedKey('zk_agent_sessions')
 const SESSION_CUR_KEY = scopedKey('zk_agent_current_session')
+const SESSION_MIGRATED_KEY = scopedKey('zk_agent_sessions_server_migrated')
 migrateLegacyKeys() // 先把旧版无账号后缀的数据归到当前账号
 migrateUnified() // 再把 rag/agent/online/offline 分桶合并为统一桶
 const MAX_SESSIONS = 30
 const sessionId = ref(null) // 当前画布所属会话 id（用于列表高亮）
-const sessions = ref(loadSessions())
+const sessions = ref(loadSessions()) // 先用本地缓存渲染，随后 loadServerSessions() 以服务端覆盖
+
+// 把统一桶（含旧分桶兜底）的会话整理成服务端需要的结构
+function collectLocalSessions() {
+  const out = []
+  const seen = new Set()
+  const obj = sessions.value || {}
+  const buckets = [UNIFIED_BUCKET, 'agent', 'rag', 'online', 'offline']
+  for (const b of buckets) {
+    for (const s of (Array.isArray(obj[b]) ? obj[b] : [])) {
+      if (!s || s.id == null || seen.has(s.id)) continue
+      seen.add(s.id)
+      out.push(s)
+    }
+  }
+  return out.sort((a, b) => (b.id || 0) - (a.id || 0))
+}
+
+// 首屏：拉取服务端会话；用服务端数据覆盖本地；首次使用时把本地旧会话迁上去
+async function loadServerSessions() {
+  try {
+    const res = await agentSessions(MAX_SESSIONS)
+    const list = (res?.data?.list || []).map((s) => ({
+      id: s.id,
+      title: s.title,
+      time: s.updated_at || s.created_at,
+      messages: s.messages || [],
+    }))
+    if (list.length) {
+      sessions.value = { [UNIFIED_BUCKET]: list }
+      persistSessions()
+    } else if (!localStorage.getItem(SESSION_MIGRATED_KEY)) {
+      // 服务端为空且本地有旧会话 → 一次性迁移（逐条 upsert）
+      const locals = collectLocalSessions()
+      for (const s of locals.slice(0, MAX_SESSIONS)) {
+        try {
+          await agentSessionUpsert(s.id, { title: s.title || '新会话', messages: s.messages || [] })
+        } catch (err) { /* 单条失败不影响其余 */ }
+      }
+      localStorage.setItem(SESSION_MIGRATED_KEY, '1')
+    }
+  } catch (err) {
+    // 服务端不可用时静默降级为本地缓存，不阻塞问答
+  }
+}
 
 // 当前会话 id 必须跨刷新保留。以前只放在内存里，刷新后变 null，
 // 再提问就新建一条历史，于是出现两条「你有什么用」。
@@ -756,6 +815,24 @@ const currentSessions = computed(() =>
 )
 
 // 每次保存画布时同步所属会话：同一会话只保留一条记录（标题=第一句提问，内容=整段对话）
+// 会话写服务端：流式生成时 saveMessages 会高频触发，用防抖合并成一次 upsert
+let serverSyncTimer = null
+const serverSyncQueue = new Map()
+function scheduleServerSync(entry) {
+  serverSyncQueue.set(entry.id, entry)
+  if (serverSyncTimer) return
+  serverSyncTimer = setTimeout(async () => {
+    serverSyncTimer = null
+    const items = [...serverSyncQueue.values()]
+    serverSyncQueue.clear()
+    for (const e of items) {
+      try {
+        await agentSessionUpsert(e.id, { title: e.title, messages: e.messages || [] })
+      } catch (err) { /* 静默：下次保存会重试，不打断问答 */ }
+    }
+  }, 600)
+}
+
 function upsertSession(forceSource, forceMode) {
   const m0 = forceMode || runMode(mode.value)
   const bk = bucketOf(m0)
@@ -782,6 +859,7 @@ function upsertSession(forceSource, forceMode) {
   bucket.unshift(entry) // 继续聊过的会话提到列表最前
   if (bucket.length > MAX_SESSIONS) bucket.length = MAX_SESSIONS
   persistSessions()
+  scheduleServerSync(entry) // 同步到服务端（防抖）
 }
 
 // 打开会话：整段对话恢复到画布，接着聊
@@ -806,6 +884,7 @@ function delSession(s) {
   const bk = bucketOf(mode.value)
   sessions.value[bk] = (sessions.value[bk] || []).filter((x) => x.id !== s.id)
   persistSessions()
+  agentSessionDelete(s.id).catch(() => {}) // 同步删除服务端会话
   // 删的若是当前打开的会话，连画布一起清空；否则下次提问会把已删内容带进新会话
   if (sessionId.value === s.id || currentIdOf(mode.value) === s.id) {
     sessionId.value = null
@@ -990,6 +1069,14 @@ function toggleThinking(m) {
   m.thinkingExpanded = !m.thinkingExpanded
 }
 
+// 工具明细默认折叠：一行汇总即可，点开才逐条看，避免十几个工具卡片把回答挤下去
+function toggleToolSteps(m) {
+  m.toolsOpen = !m.toolsOpen
+}
+function toolSummaryText(tools) {
+  return (tools || []).map((t) => toolName(t.name)).join('、')
+}
+
 // 引用来源默认折叠：只在当前会话内存里记住展开状态，不写 localStorage，
 // 刷新或切页面回来后仍是折叠，避免长列表把回答挤到屏幕外。
 function toggleCitations(m) {
@@ -1128,7 +1215,7 @@ async function submitOnline(q) {
     role: 'assistant',
     text: '',
     thinking: useThink ? '' : null,
-    thinkingExpanded: true,
+    thinkingExpanded: false,
     thinkingElapsed: 0,
     citations: [],
     citeOpen: false,
@@ -1310,10 +1397,11 @@ async function submitAgent(q) {
     text: '',
     // 思考模式开启时先建空串，保证「推理轨迹」框一定出现；关闭时置 null 不渲染
     thinking: deepThink.value ? '' : null,
-    thinkingExpanded: true,
+    thinkingExpanded: false,
     thinkingElapsed: 0,
     startedAt: Date.now(),
     tools: [], // 工具调用步骤：[{round, name, args}]
+    toolsOpen: false, // 工具明细默认折叠
     // 等待期的实时执行过程：[{text, state}]；state = running / done / fail / warn
     progress: [{ text: '接收问题，等待模型决定是否需要调用工具', state: 'running' }],
     progressHint: '正在理解问题并选择工具…',
@@ -1748,6 +1836,7 @@ onMounted(() => {
     sessionId.value = validSessionId(mode.value, currentIdOf(mode.value))
     scrollToBottom(true)
   }
+  loadServerSessions() // 从服务端加载会话历史（覆盖本地缓存 + 迁移旧数据）
   loadSide()
   loadDocs() // 预载资料列表：输入区提示、知识库概览、资料管理弹窗都要用
   loadVectorStatus()
@@ -2224,6 +2313,44 @@ onMounted(() => {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 8px;
+}
+.tool-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: #eef4fa;
+  border-left: 3px solid #9dc0de;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+.tool-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: #27587f;
+  font-size: 12px;
+  font-weight: 600;
+}
+.tool-summary-names {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-summary-toggle {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #5b87ae;
+}
+.tool-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .tool-step {
   display: flex;

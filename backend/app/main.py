@@ -8,7 +8,7 @@ from app.database import Base, engine
 import app.models  # noqa: F401 —— 确保所有 ORM 表（含刷新日志表）在 create_all 前注册
 from app.routers import auth, safety, personnel, operations, production, devices, dashboard, system, agent
 from app.routers import agent_online, agent_vector, agent_doc, agent_eval, agent_agent, model_service, logs
-from app.routers import agent_multi
+from app.routers import agent_multi, agent_session
 from app.routers import mcp
 from app.core.audit import AuditLogMiddleware
 
@@ -169,6 +169,7 @@ app.include_router(agent_doc.router, prefix=API_PREFIX)
 app.include_router(agent_eval.router, prefix=API_PREFIX)
 app.include_router(agent_agent.router, prefix=API_PREFIX)
 app.include_router(agent_multi.router, prefix=API_PREFIX)
+app.include_router(agent_session.router, prefix=API_PREFIX)
 app.include_router(model_service.router, prefix=API_PREFIX)
 app.include_router(logs.router, prefix=API_PREFIX)
 app.include_router(mcp.router, prefix=API_PREFIX)

@@ -2,14 +2,14 @@
   <div class="page-container mcp-page">
     <div class="page-head">
       <div>
-        <div class="page-head-label">Model Context Protocol</div>
+        <div class="page-head-label">模型上下文协议</div>
         <div class="page-head-title">MCP 协议服务</div>
         <div class="page-head-sub">
           同一批 6 个只读工具，通过标准协议被任意 MCP 客户端发现、调用与复用；下方每一条都可现场验证。
         </div>
       </div>
       <div class="page-head-actions">
-        <el-button :icon="Refresh" @click="loadAll">刷新</el-button>
+        <el-button :icon="Refresh" :loading="refreshing" @click="loadAll(true)">刷新</el-button>
         <el-button type="primary" :icon="Connection" :loading="invoking" @click="runInvoke">
           完整握手演示
         </el-button>
@@ -25,18 +25,18 @@
         </div>
       </template>
       <div class="stat-row">
-        <div class="stat-box"><b>{{ status.tools ?? 0 }}</b><span>Tools 工具</span></div>
-        <div class="stat-box"><b>{{ status.resources ?? 0 }}</b><span>Resources 资源</span></div>
+        <div class="stat-box"><b>{{ status.tools ?? 0 }}</b><span>工具</span></div>
+        <div class="stat-box"><b>{{ status.resources ?? 0 }}</b><span>资源</span></div>
         <div class="stat-box"><b>{{ status.resource_templates ?? 0 }}</b><span>资源模板</span></div>
-        <div class="stat-box"><b>{{ status.prompts ?? 0 }}</b><span>Prompts 提示词</span></div>
+        <div class="stat-box"><b>{{ status.prompts ?? 0 }}</b><span>提示词</span></div>
         <div class="stat-box"><b>{{ sessions.length }}</b><span>活跃会话</span></div>
       </div>
       <div class="cap-row">
-        <el-tag v-for="c in capabilityNames" :key="c" size="small" effect="plain">
-          {{ c }}
+        <el-tag v-for="c in capabilityNames" :key="c" size="small" effect="plain" :title="c">
+          {{ capZh(c) }}
         </el-tag>
-        <el-tag v-for="t in status.transports || []" :key="t" size="small" type="success" effect="plain">
-          传输 {{ t }}
+        <el-tag v-for="t in status.transports || []" :key="t" size="small" type="success" effect="plain" :title="t">
+          传输 {{ transportZh(t) }}
         </el-tag>
         <span class="muted endpoint">端点 <code>POST {{ status.endpoint }}</code> · stdio 入口 <code>{{ status.stdio_entry }}</code></span>
       </div>
@@ -45,7 +45,7 @@
     <el-card shadow="never" class="main-card">
       <el-tabs v-model="activeTab">
         <!-- ============ 工具 ============ -->
-        <el-tab-pane label="工具 Tools" name="tools">
+        <el-tab-pane label="工具" name="tools">
           <div class="pane-intro">
             <code>tools/list</code> 运行时发现的 6 个工具，schema 由 <code>TOOL_SCHEMAS</code> 转换；
             点左侧工具会按 <code>inputSchema</code> 自动填入最小合法参数（只含必填项），也可点「填入示例」恢复，
@@ -57,7 +57,7 @@
                    @click="selectTool(t)">
                 <div class="tool-name">{{ t.name }}</div>
                 <div class="tool-desc">{{ t.description }}</div>
-                <el-tag size="small" effect="plain" type="info">readOnlyHint</el-tag>
+                <el-tag size="small" effect="plain" type="info">只读</el-tag>
               </div>
             </div>
             <div class="tool-play">
@@ -68,9 +68,9 @@
               <el-input v-model="invokeArgs" type="textarea" :rows="4" spellcheck="false" />
               <div class="conf-label">传输方式</div>
               <el-select v-model="invokeTransport" size="small" class="transport-select">
-                <el-option label="inprocess 进程内" value="inprocess" />
-                <el-option label="http Streamable HTTP" value="http" />
-                <el-option label="stdio 独立进程" value="stdio" />
+                <el-option label="进程内（inprocess）" value="inprocess" />
+                <el-option label="流式 HTTP（http）" value="http" />
+                <el-option label="独立进程（stdio）" value="stdio" />
               </el-select>
               <div class="conf-tip">http 走真实 POST /api/v1/mcp；stdio 真的拉起独立 Server 进程</div>
               <el-button type="primary" :icon="Promotion" :loading="invoking" @click="runInvoke">
@@ -80,16 +80,16 @@
               <div v-if="invokeResult" class="result-box" :class="{ 'is-error': invokeResult.result?.isError }">
                 <div class="result-head">
                   <el-tag size="small" :type="invokeResult.result?.isError ? 'danger' : 'success'" effect="dark">
-                    isError = {{ invokeResult.result?.isError }}
+                    {{ invokeResult.result?.isError ? '调用失败' : '调用成功' }}
                   </el-tag>
-                  <span class="muted">{{ invokeResult.transport }} · {{ invokeResult.elapsed_ms }} ms · 发现 {{ invokeResult.discovered_tools?.length }} 个工具</span>
+                  <span class="muted">{{ transportZh(invokeResult.transport) }} · {{ invokeResult.elapsed_ms }} 毫秒 · 发现 {{ invokeResult.discovered_tools?.length }} 个工具</span>
                 </div>
                 <pre class="pre-box">{{ invokeResult.result?.content?.[0]?.text }}</pre>
                 <el-collapse>
                   <el-collapse-item title="查看完整 JSON-RPC 握手帧">
                     <div v-for="(f, i) in invokeResult.handshake?.frames || []" :key="i" class="frame-row">
-                      <span class="frame-dir" :class="'dir-' + f.direction">{{ f.direction }}</span>
-                      <code>{{ f.method }}</code>
+                      <span class="frame-dir" :class="'dir-' + f.direction" :title="f.direction">{{ dirZh(f.direction) }}</span>
+                      <code :title="f.method">{{ methodZh(f.method) }}</code>
                       <span class="muted">{{ brief(f.message) }}</span>
                     </div>
                   </el-collapse-item>
@@ -100,7 +100,7 @@
         </el-tab-pane>
 
         <!-- ============ 资源 ============ -->
-        <el-tab-pane label="资源 Resources" name="resources">
+        <el-tab-pane label="资源" name="resources">
           <div class="pane-intro">
             <code>resources/list</code> 暴露只读的结构与统计（不含口令等敏感字段）；
             <code>resources/templates/list</code> 支持按 URI 模板取具体内容。
@@ -116,8 +116,10 @@
               <div v-for="t in meta.templates" :key="t.uriTemplate" class="res-item">
                 <div><strong>{{ t.name }}</strong> <code>{{ t.uriTemplate }}</code></div>
                 <div class="muted">{{ t.description }}</div>
-                <el-input v-model="templateUri" size="small" placeholder="填入具体 URI，如 zk://tools/knowledge_search"
-                          @keyup.enter="readRes(templateUri)" />
+                <el-input :model-value="templateValue(t.uriTemplate)"
+                          @update:model-value="(v) => setTemplateValue(t.uriTemplate, v)"
+                          size="small" :placeholder="`填入具体 URI，如 ${templateExample(t.uriTemplate)}`"
+                          @keyup.enter="readRes(templateValue(t.uriTemplate))" />
               </div>
             </div>
             <div>
@@ -128,7 +130,7 @@
         </el-tab-pane>
 
         <!-- ============ 提示词 ============ -->
-        <el-tab-pane label="提示词 Prompts" name="prompts">
+        <el-tab-pane label="提示词" name="prompts">
           <div class="pane-intro">
             <code>prompts/get</code> 把矿山场景的研判套路做成可复用提示词模板，任意 MCP 客户端都能直接取用；
             点上方模板会自动铺好示例参数，改完再点「获取」即可。
@@ -170,7 +172,7 @@
           </el-input>
           <div class="agent-log">
             <div v-for="(l, i) in agentLog" :key="i" class="agent-line" :class="'kind-' + l.kind">
-              <span class="agent-kind">{{ l.kind }}</span> {{ l.text }}
+              <span class="agent-kind">{{ kindZh(l.kind) }}</span> {{ l.text }}
             </div>
             <div v-if="!agentLog.length" class="muted">尚未运行。也可直接在「智能问答」页把工具来源切为「MCP 工具源」。</div>
           </div>
@@ -179,7 +181,7 @@
         </el-tab-pane>
 
         <!-- ============ 协议追踪 ============ -->
-        <el-tab-pane label="协议追踪 Trace" name="trace">
+        <el-tab-pane label="协议追踪" name="trace">
           <div class="pane-intro">
             服务端真实记录每一帧 JSON-RPC 报文（init / 通知 / tools/call…），
             <code>GET /mcp/trace</code> 可查；用于现场证明「不是贴了个 MCP 名字」。
@@ -190,9 +192,9 @@
           </div>
           <div class="trace-list">
             <div v-for="(f, i) in trace.slice().reverse()" :key="i" class="trace-item">
-              <span class="frame-dir" :class="'dir-' + f.direction">{{ f.direction }}</span>
-              <code class="trace-method">{{ f.method }}</code>
-              <el-tag size="small" effect="plain">{{ f.transport }}</el-tag>
+              <span class="frame-dir" :class="'dir-' + f.direction" :title="f.direction">{{ dirZh(f.direction) }}</span>
+              <code class="trace-method" :title="f.method">{{ methodZh(f.method) }}</code>
+              <el-tag size="small" effect="plain" :title="f.transport">{{ transportZh(f.transport) }}</el-tag>
               <span class="muted">{{ formatTs(f.ts) }}</span>
               <div class="trace-payload">{{ f.payload }}</div>
             </div>
@@ -210,7 +212,7 @@
           <div class="muted">完整配置见仓库根目录 <code>mcp.json.example</code>；stdout 只输出 JSON-RPC，日志走 stderr。</div>
         </div>
         <div>
-          <div class="conf-label">Streamable HTTP</div>
+          <div class="conf-label">流式 HTTP</div>
           <pre class="pre-box">POST {{ status.endpoint }}
 Authorization: Bearer &lt;access_token&gt;
 Mcp-Session-Id: &lt;initialize 返回&gt;
@@ -218,17 +220,12 @@ Accept: application/json, text/event-stream</pre>
           <div class="muted">支持单条 / 批量请求、通知 202、SSE 响应、GET 通知通道与 DELETE 结束会话。</div>
         </div>
       </div>
-      <div class="foot-note">
-        答辩口径：验收标准第 186 行允许自行实现工具调用循环，第 215 行不要求特定框架，第 279 行写明
-        「安装某个框架不单独加分」。本能力的价值是<strong>运行时工具发现、跨进程复用、模型与工具解耦</strong>，
-        不是多装了一个依赖；默认链路仍是 local，A-01~A-08 完全不受影响。
-      </div>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Connection, Promotion } from '@element-plus/icons-vue'
 import { mcpStatus, mcpMeta, mcpInvoke, mcpReadResource, mcpGetPrompt, mcpTrace } from '@/api'
@@ -246,7 +243,20 @@ const invokeTransport = ref('inprocess')
 const invokeResult = ref(null)
 
 const resourceText = ref('')
-const templateUri = ref('zk://tools/knowledge_search')
+// 每个资源模板各自独立一个输入值：过去共用一个 ref，导致改一个框两个都跟着变
+const templateValues = reactive({})
+function templateExample(uriTemplate) {
+  return String(uriTemplate || '').replace('{doc_id}', '1').replace('{tool_name}', 'knowledge_search')
+}
+function templateValue(uriTemplate) {
+  if (templateValues[uriTemplate] === undefined) {
+    templateValues[uriTemplate] = templateExample(uriTemplate)
+  }
+  return templateValues[uriTemplate]
+}
+function setTemplateValue(uriTemplate, val) {
+  templateValues[uriTemplate] = val
+}
 
 const promptName = ref('safety-disposal')
 const promptArgs = ref('{}')
@@ -338,6 +348,24 @@ const agentAnswer = ref('')
 const agentRunning = ref(false)
 
 const capabilityNames = computed(() => Object.keys(status.value.capabilities || {}))
+// 展示中文化：英文原值保留在 title / 括号里，便于对照协议术语
+const CAP_ZH = { tools: '工具', resources: '资源', prompts: '提示词', logging: '日志', completion: '补全' }
+const TRANSPORT_ZH = { inprocess: '进程内', http: '流式HTTP', 'streamable-http': '流式HTTP', stdio: '标准IO' }
+const DIR_ZH = { request: '请求', response: '响应', notice: '通知', notification: '通知' }
+const METHOD_ZH = {
+  initialize: '初始化握手', 'notifications/initialized': '初始化完成通知',
+  'tools/list': '工具列表', 'tools/call': '调用工具',
+  'resources/list': '资源列表', 'resources/templates/list': '资源模板列表', 'resources/read': '读取资源',
+  'prompts/list': '提示词列表', 'prompts/get': '获取提示词',
+  ping: '连通探测', 'notifications/cancelled': '取消通知',
+}
+const capZh = (c) => CAP_ZH[c] || c
+const transportZh = (t) => TRANSPORT_ZH[t] || t
+const dirZh = (d) => DIR_ZH[d] || d
+const methodZh = (m) => METHOD_ZH[m] || m
+const KIND_ZH = { mcp: 'MCP', 'tools/call': '工具调用', done: '完成', error: '错误' }
+const kindZh = (k) => KIND_ZH[k] || k
+const refreshing = ref(false)
 
 function brief(message) {
   try {
@@ -366,7 +394,8 @@ async function loadTrace() {
   } catch { /* 静默降级 */ }
 }
 
-async function loadAll() {
+async function loadAll(showTip = false) {
+  refreshing.value = true
   try {
     const [s, m] = await Promise.all([mcpStatus(), mcpMeta()])
     status.value = s.data || {}
@@ -384,7 +413,11 @@ async function loadAll() {
     }
     sessions.value = status.value.sessions || []
   } catch { /* 错误提示由拦截器统一处理 */ }
-  loadTrace()
+  await loadTrace()
+  refreshing.value = false
+  if (showTip) {
+    ElMessage.success(`已刷新：${status.value.tools ?? 0} 个工具 · ${trace.value.length} 帧追踪 · ${sessions.value.length} 个会话`)
+  }
 }
 
 async function runInvoke() {
@@ -403,7 +436,6 @@ async function runInvoke() {
 
 async function readRes(uri) {
   if (!uri) return
-  templateUri.value = uri
   try {
     const res = await mcpReadResource(uri)
     resourceText.value = res.data?.result?.contents?.[0]?.text || '（无内容）'
@@ -459,13 +491,13 @@ async function runAgent() {
         let evt
         try { evt = JSON.parse(payload) } catch { continue }
         if (evt.type === 'mcp') {
-          agentLog.value.push({ kind: 'mcp', text: `握手完成 ${evt.protocol_version} / ${evt.transport} / tools/list 发现 ${evt.tools?.length} 个工具（session ${evt.session_id}）` })
+          agentLog.value.push({ kind: 'mcp', text: `握手完成：协议 ${evt.protocol_version} / ${transportZh(evt.transport)} / 工具列表发现 ${evt.tools?.length} 个工具（会话 ${evt.session_id}）` })
         } else if (evt.type === 'tool') {
-          agentLog.value.push({ kind: 'tools/call', text: `第 ${evt.round} 轮调用 ${evt.name}（source=${evt.source}）` })
+          agentLog.value.push({ kind: 'tools/call', text: `第 ${evt.round} 轮调用 ${evt.name}（来源 ${evt.source}）` })
         } else if (evt.type === 'answer') {
           agentAnswer.value += evt.content || ''
         } else if (evt.type === 'done') {
-          agentLog.value.push({ kind: 'done', text: `${evt.status} / ${evt.termination_reason} · ${evt.tool_calls} 次工具 · tool_source=${evt.tool_source}` })
+          agentLog.value.push({ kind: 'done', text: `状态 ${evt.status} / 结束原因 ${evt.termination_reason} · ${evt.tool_calls} 次工具调用 · 工具来源 ${evt.tool_source}` })
         } else if (evt.type === 'error') {
           agentLog.value.push({ kind: 'error', text: evt.message })
         }
@@ -575,6 +607,5 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; backgr
 }
 .foot-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 1000px) { .foot-grid { grid-template-columns: 1fr; } }
-.foot-note { margin-top: 14px; padding: 10px 12px; background: #fafafa; border: 1px dashed var(--zk-border); border-radius: 8px; font-size: 12px; line-height: 1.8; color: var(--zk-text-2); }
 .muted { color: var(--zk-text-3); font-size: 12px; }
 </style>

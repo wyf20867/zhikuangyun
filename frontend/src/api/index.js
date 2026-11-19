@@ -110,6 +110,10 @@ export const agentEvalCaseDelete = (id) => request.delete(`/agent/eval/cases/${i
 export const agentEvalCaseImport = () => request.post('/agent/eval/cases/import')
 // 1.7.3/1.7.4/1.7.5 运行历史 / 重跑 / 双轨人工评价 / 运行详情（对比视图）
 export const deleteAgentHistory = (id) => request.delete(`/agent/history/${id}`)
+// 会话历史（服务端读写，按用户隔离；换浏览器/清缓存不丢失）
+export const agentSessions = (limit = 30) => request.get('/agent/sessions', { params: { limit } })
+export const agentSessionUpsert = (id, data) => request.put(`/agent/sessions/${id}`, data)
+export const agentSessionDelete = (id) => request.delete(`/agent/sessions/${id}`)
 export const agentEvalRuns = () => request.get('/agent/eval/runs')
 export const agentEvalRunDetail = (id) => request.get(`/agent/eval/runs/${id}`)
 export const agentEvalRerun = (id) => request.post(`/agent/eval/runs/${id}/rerun`)
