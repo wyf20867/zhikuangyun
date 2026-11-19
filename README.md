@@ -113,7 +113,7 @@ zhikuangyun/
 │   │   ├── stores/                Pinia（auth、agentRun）
 │   │   └── layouts/               MainLayout（左侧菜单按角色过滤）
 │   └── package.json
-├── docs/                         design / 迭代说明二·三·四 / 验收记录 / RAG 设计 / 智能体流程图
+├── docs/                         design / 智能体流程图 / RAG 设计说明 / 过程记录
 ├── docker-compose.yml            Docker 编排（backend / frontend，含 healthcheck）
 ├── start.bat / stop.bat           一键启停（Windows）
 └── README.md                     本文档（项目根）
@@ -209,11 +209,20 @@ docker compose up --build -d
 
 compose 含后端 `healthcheck`，前端等待 `service_healthy` 后才启动；业务库与向量模型缓存用命名卷持久化；nginx 关闭缓冲以支持 SSE 流式问答。
 
+### 5.8 云托管（腾讯云 CloudBase CloudRun，可选）
+
+仓库内 `cloudbaserc.json` 与 `nginx.cloudbase.conf` 用于把同一镜像部署到云托管：在 CloudBase 控制台创建 CloudRun 服务，构建上下文指向仓库根目录（`Dockerfile` 即镜像定义），公开端口 80，环境变量按 `backend/.env.example` 注入。
+
+- 镜像为前后端合一：Stage 1 用 Node 构建前端，Stage 2 用 Python 承载 uvicorn，容器内 nginx 托管静态资源并把 `/api/` 反代到 `127.0.0.1:8000`；
+- `start.sh` 先跑 `init_db`（幂等）再拉起 uvicorn 与 nginx，容器主进程为 nginx；
+- nginx 已关闭代理缓冲，SSE 流式问答在云端同样逐块下发；
+- 容器内固定 `DATABASE_URL=sqlite:////app/data/zhikuangyun.db` 与 `EMBED_CACHE_DIR=/app/.model_cache/fastembed`，云端挂载这两个路径即可重启后保留数据、免重复下载模型。
+
 ---
 
 ## 6. 演示账号
 
-初始化脚本内置的测试账号（**仅用于演示与验收，部署到任何非本地环境前必须改密**）：
+初始化脚本内置的测试账号（**仅用于本地演示，部署到任何非本地环境前必须改密**）：
 
 | 账号 | 密码 | 角色 | 可进入 |
 |---|---|---|---|
@@ -250,7 +259,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 - 问题集：`backend/eval/rag_eval_set.json`（v2.0，21 题；其中基线 10 题为 6 直接 + 2 同义改写 + 2 资料外）
 - 报告：`backend/eval/rag_eval_report.md`（2026-10-29 的 **10 题基线**运行结果，含检索命中率、有依据回答比例、三种模式对比）
-- 题集后来扩充到 21 题，报告未重跑，答辩时需说明版本演进；评估脚本只跑离线链路、不调用大模型。
+- 题集已扩充到 21 题，现有报告是 10 题基线的历史结果；重跑 `python scripts/eval_rag.py` 可生成最新报告。评估脚本只跑离线链路、不调用大模型。
 
 ### 7.5 向量化与向量存储（设计说明）
 
@@ -265,7 +274,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 检索时从库读出全部向量，在内存用 numpy 计算余弦相似度。**业务数据与向量同在一个数据库文件内**；模型权重缓存位于项目根 `.model_cache/fastembed/`（gitignored，首次运行自动下载），也可由 `EMBED_CACHE_DIR` 指定。
 
-> 设计取舍：极致简单、完全离线、零额外服务，适合答辩规模；数据量增长到千万级时需替换为专业向量库（见「已知限制」第 1 点）。
+> 设计取舍：极致简单、完全离线、零额外服务，适合中小规模与单机部署；数据量增长到千万级时需替换为专业向量库（见「已知限制」第 1 点）。
 
 ### 7.6 RAG 设计选型说明（为什么这样设计）
 
@@ -309,19 +318,19 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | `weather_alarm_query` | 官方气象灾害预警 | APISpace（国家预警中心数据）/ 全部角色 |
 | `rainfall_nowcast_query` | 未来 2 小时分钟级降水预报 | APISpace / 全部角色 |
 
-> **权限一致性（A-04 / C-04）**：Agent 工具直接读 ORM、不经过业务路由，因此 `call_tool` 内用 `check_tool_permission` 复用与 `safety.py` / `production.py` 相同的角色规则（alerts/metrics/personnel → admin+safety；production → admin+dispatcher），再叠加 `effective_mine` 矿山隔离。低权限角色通过工具查受保护数据会被明确拒绝，系统提示词也禁止绕过权限。
+> **权限一致性**：Agent 工具直接读 ORM、不经过业务路由，因此 `call_tool` 内用 `check_tool_permission` 复用与 `safety.py` / `production.py` 相同的角色规则（alerts/metrics/personnel → admin+safety；production → admin+dispatcher），再叠加 `effective_mine` 矿山隔离。低权限角色通过工具查受保护数据会被明确拒绝，系统提示词也禁止绕过权限。
 
-> **执行边界与失败判定（A-05 / A-06）**：`MAX_TOOL_ROUNDS=5` + `AGENT_TOTAL_TIMEOUT=180s`；达到轮数上限、超时、连续失败 2 次停止重试都会推 SSE `type=notice` 并在前端气泡显示。工具返回 `ToolResult(ok=bool)`，外部服务异常、零密钥、接口结构异常一律 `ok=False`，不再用文本前缀猜测，杜绝「失败被标成成功」。
+> **执行边界与失败判定**：`MAX_TOOL_ROUNDS=5` + `AGENT_TOTAL_TIMEOUT=180s`；达到轮数上限、超时、连续失败 2 次停止重试都会推 SSE `type=notice` 并在前端气泡显示。工具返回 `ToolResult(ok=bool)`，外部服务异常、零密钥、接口结构异常一律 `ok=False`，不再用文本前缀猜测，杜绝「失败被标成成功」。
 
-> **运行可观察性（A-07）**：`t_agent_run` 记录工具名、脱敏参数、状态、结果摘要、耗时、错误、终止原因；成功/超时/异常/达上限/客户端中止都留痕。`GET /agent/agent-runs` 非 admin 强制按 `user_id` 过滤。LangSmith 为可选旁路追踪（未配置 Key 时降级为空装饰器），入参脱敏以落库与 SSE 两侧的 `redact_args` 为准。
+> **运行可观察性**：`t_agent_run` 记录工具名、脱敏参数、状态、结果摘要、耗时、错误、终止原因；成功/超时/异常/达上限/客户端中止都留痕。`GET /agent/agent-runs` 非 admin 强制按 `user_id` 过滤。LangSmith 为可选旁路追踪（未配置 Key 时降级为空装饰器），入参脱敏以落库与 SSE 两侧的 `redact_args` 为准。
 
-**对标验收项 A-01~A-08**：详见 `docs/迭代说明-项目三.md` 对照表；自动化测试覆盖 A-04/A-06/A-07/C-04（14 个用例）。
+工具层权限、失败判定、执行边界与运行记录均有自动化用例覆盖（`backend/tests/test_agent.py`，14 项）。
 
 **已知限制**：在线模型凭据已配置（数据库 `t_model_provider` 默认服务商 + `.env` 的 APISpace / LangSmith），实测 function calling 与端到端多步调用均可用；默认服务商为第三方兼容接口，官方备用可在「模型服务管理」切换，另一 DeepSeek 备用账户余额不足；APISpace 两接口需分别订阅；多轮调用较慢（实测一次 4 工具约 60 s）。
 
 ---
 
-### 7.9 MCP 协议服务（扩展能力，不改变 A-01~A-08 主链路）
+### 7.9 MCP 协议服务（扩展能力，不改变主链路）
 
 项目三原本是「模型 → OpenAI function calling → 进程内 `call_tool()`」，工具只能被本项目模型使用。MCP 扩展在外面补一层标准协议，让**同一批工具**可被任意兼容客户端运行时发现、调用与复用。
 
@@ -337,7 +346,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 **实测**：协议 12 个用例 + 全量 `pytest` **50 passed**；真模型一次问答 59.5 s，**7 次工具调用全部 `source=mcp`**，`status=success`，落库 2261 字答案；三种传输握手均成功（inprocess 5 ms / http 110 ms / stdio 2.7 s）。
 
-**答辩口径**：验收标准第 186 行允许自行实现工具调用循环，第 215 行不要求特定框架，第 279 行写明「安装某个框架不单独加分」。价值落在**运行时工具发现、跨进程复用、模型与工具解耦**；默认链路仍是 local，也不能把「智能体编排」页或 6 个 `agent*.py` 路由说成 MCP。
+**设计说明**：工具调用循环为自行实现（未引入 LangChain 等编排框架），换取对权限校验、失败判定与 SSE 事件的完全控制；MCP 层不新增依赖，只做协议适配，价值落在**运行时工具发现、跨进程复用、模型与工具解耦**。默认链路仍是 local，MCP 是可选能力，不等同于「智能体编排」页。
 
 ---
 
@@ -364,27 +373,28 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 
 ---
 
-## 9. 验收对照（便于自查/答辩定位）
+## 9. 代码索引
 
-| 要求 | 实现位置 |
+| 能力 | 实现位置 |
 |---|---|
-| F-01~F-08 业务能力 | `routers/*.py` CRUD 与分页筛选、`models/` ORM、`schemas/` 校验、`services/operation.py` 业务约束、`core/security.py` + `core/deps.py` 认证 |
-| R-01 文档格式校验 | `routers/agent_doc.py` 的 `_read_upload` |
-| R-02 分块 | `core/chunker.py`（句子切分 + 贪心合并 + 重叠，参数可调可查看） |
-| R-03 向量与来源 | `core/embedding.py` + `core/vector_store.py`，引用带 `doc_name`/`article_no`/`chunk_index` |
-| R-04 独立检索 | `POST /api/v1/agent/search` + `/agent-eval` 页（K、模式、权重可调） |
-| R-05 检索结果作上下文 | `routers/agent_online.py` 的 `_retrieve_context` 与 prompt 拼装 |
-| R-06 引用来源 | `vector_store.to_citation()`，前端可点击回溯原文 |
-| R-07 资料不足不伪造 | `routers/agent.py` 低分档返回「未检索到可靠依据」且不展示弱引用 |
-| R-08 索引同步 | `vector_store.delete_doc_vecs()` / `reindex_chunks()` + 缓存签名失效 |
-| R-09 固定评测集 | `backend/eval` + `routers/agent_eval.py` |
-| A-01~A-03 工具与多步 | `core/tools.py` 六个工具、`routers/agent_agent.py` 的 `tool_choice=auto` 与 `role=tool` 回灌 |
-| A-04 参数与权限 | `core/tools.py` 的 `TOOL_ARGS_MODELS` / `check_tool_permission` / `effective_mine` |
-| A-05~A-06 边界与失败 | `routers/agent_agent.py` 的 `MAX_TOOL_ROUNDS` / `AGENT_TOTAL_TIMEOUT` / `MAX_CONSECUTIVE_FAILURES` / `ToolResult` |
-| A-07 运行记录 | `models/agent_run.py`、`GET /agent/agent-runs`（落库轨迹与隔离查询）、`core/observ.py` |
-| C-01~C-08 综合项目 | `docs/迭代说明-项目四.md`、`docs/验收记录.md` |
+| 鉴权与角色控制 | `core/security.py`、`core/deps.py`；路由层 `require_roles` |
+| 业务 CRUD 与分页筛选 | `routers/*.py`、`models/` ORM、`schemas/` 校验 |
+| 业务约束（设备编号 ↔ 作业类型） | `services/operation.py`，前后端同一规则源 |
+| 文档格式校验与解析 | `routers/agent_doc.py` 的 `_read_upload`（PyMuPDF / python-docx） |
+| 句子感知分块 | `core/chunker.py`（切句 → 贪心合并 → 重叠，参数可调可查看） |
+| 向量化与向量存储 | `core/embedding.py` + `core/vector_store.py`（float32 BLOB + 余弦相似度） |
+| 混合检索与缓存 | `vector_store.run_search`、`core/search_cache.py`（进程内快照 + 数据库签名失效） |
+| 引用与拒答 | `vector_store.to_citation()`、`routers/agent.py` 低分档返回「未检索到可靠依据」 |
+| 索引同步 | `vector_store.delete_doc_vecs()` / `reindex_chunks()` |
+| 固定评测集 | `backend/eval` + `routers/agent_eval.py` |
+| Agent 工具与多步调用 | `core/tools.py`（6 个工具）、`routers/agent_agent.py`（`tool_choice=auto`、`role=tool` 回灌） |
+| 参数校验与权限 | `core/tools.py` 的 `TOOL_ARGS_MODELS` / `check_tool_permission` / `effective_mine` |
+| 执行边界与失败判定 | `MAX_TOOL_ROUNDS` / `AGENT_TOTAL_TIMEOUT` / `MAX_CONSECUTIVE_FAILURES` / `ToolResult` |
+| 运行记录 | `models/agent_run.py`、`GET /agent/agent-runs`、`core/observ.py` |
+| 多智能体协同 | `routers/agent_multi.py`、`models/multi_agent_run.py`（主记录 + 子步骤） |
+| MCP 协议服务 | `backend/app/mcp/`、`routers/mcp.py`、`scripts/mcp_stdio_server.py` |
 
-> 📄 项目二阶段的历史设计说明见 `docs/施工规范问答助手—离线+在线双模式(RAG).md`；其中「离线/在线二选一切换」的前端交互在项目三已整合为单一 Agent 入口，该文档仅作设计演进记录。完整迭代说明见 `docs/迭代说明-项目二.md` / `-项目三.md` / `-项目四.md`，验收场景与实测结果见 `docs/验收记录.md`。
+> 设计文档见 [`docs/design.md`](docs/design.md)；智能体流程与节点说明见 [`docs/智能体流程图.md`](docs/智能体流程图.md)。
 
 ---
 
