@@ -137,6 +137,15 @@ export const vendorPresets = () => request.get('/model-service/vendors')
 export const getAgentSettings = () => request.get('/model-service/settings')
 export const updateAgentSettings = (data) => request.put('/model-service/settings', data)
 
+// ========== 智能体可视化编排（拖拽画布） ==========
+export const getAgentFlow = (flowId) => request.get('/agent/flow', { params: flowId ? { flow_id: flowId } : {} })
+export const listAgentFlows = () => request.get('/agent/flow/list')
+export const saveAgentFlow = (data) => request.put('/agent/flow', data)
+export const activateAgentFlow = (id) => request.post('/agent/flow/activate', { id })
+export const deleteAgentFlow = (id) => request.delete(`/agent/flow/${id}`)
+export const checkAgentFlow = (data) => request.post('/agent/flow/validate', data)
+export const runAgentFlow = (data, config) => request.post('/agent/flow/run', data, config)
+
 // ========== MCP 协议服务 ==========
 export const mcpStatus = () => request.get('/mcp/status')
 export const mcpMeta = () => request.get('/mcp/meta')

@@ -235,7 +235,7 @@ const canWrite = computed(() => auth.role === 'admin')
 
 const loading = ref(false)
 // 上传资料与内置条文分属两张表：分开渲染，避免"统计有 20、列表只看得到 4"的错觉
-const source = ref('builtin')
+const source = ref('files')
 const uploadedDocs = ref([])
 const stats = ref({})
 const builtinClauses = ref([])

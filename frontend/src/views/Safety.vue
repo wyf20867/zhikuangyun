@@ -66,6 +66,7 @@
       <el-table
         v-loading="loading"
         :data="alertList"
+        :row-class-name="alertRowClass"
         stripe
         border
         empty-text="暂无报警数据"
@@ -302,7 +303,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, RefreshRight, Timer } from '@element-plus/icons-vue'
 import VChart from 'vue-echarts'
@@ -333,6 +335,8 @@ async function loadZones() {
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent])
 
+const route = useRoute()
+
 const loading = ref(false)
 const total = ref(0)
 const alertList = ref([])
@@ -345,6 +349,12 @@ const query = reactive({
   page: 1,
   page_size: 10,
 })
+
+// 从看板「最近报警动态」点进来时，高亮并定位到对应报警
+const highlightAlertId = ref(null)
+function alertRowClass({ row }) {
+  return row.id === highlightAlertId.value ? 'row-highlight' : ''
+}
 
 // 环境指标实时卡
 const envList = computed(() => {
@@ -701,9 +711,21 @@ async function onMetricDelete(row) {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   loadZones()
-  loadAll()
+  const alertId = Number(route.query.alert_id || 0)
+  if (alertId) {
+    highlightAlertId.value = alertId
+    query.status = ''
+    query.zone = ''
+    // 报警 ID 按发生时间倒序连续编号（最新=1），直接算出所在页
+    query.page = Math.max(1, Math.ceil(alertId / (query.page_size || 10)))
+  }
+  await loadAll()
+  if (alertId) {
+    await nextTick()
+    document.querySelector('.row-highlight')?.scrollIntoView({ block: 'center' })
+  }
   loadRefreshStatus()
   pollTimer = setInterval(pollRefresh, POLL_MS)
 })
@@ -715,7 +737,7 @@ onUnmounted(() => {
 
 <style scoped>
 .safety-page {
-  padding: 16px;
+  padding: 0;
 }
 .page-title {
   display: flex;
@@ -740,6 +762,9 @@ onUnmounted(() => {
 .overview-card,
 .alert-card {
   margin-bottom: 16px;
+}
+:deep(.el-table__row.row-highlight > td.el-table__cell) {
+  background: #e8f3ff !important;
 }
 .card-header {
   display: flex;
@@ -825,4 +850,35 @@ onUnmounted(() => {
 @media (max-width: 1100px) {
   .env-grid { grid-template-columns: repeat(3, 1fr); }
 }
+
+
+/* === 甘谷风格视觉升级（统一注入） === */
+.page-title {
+  position: relative; padding-left: 12px; font-size: 21px; font-weight: 700;
+  color: var(--zk-navy); letter-spacing: .3px; margin-bottom: 18px;
+}
+.page-title::before {
+  content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 4px; height: 20px; border-radius: 2px; background: var(--zk-accent);
+}
+.page-title .el-icon { color: var(--zk-accent); }
+.filter-bar {
+  background: #fff; border: 1px solid var(--zk-line); border-radius: 12px;
+  padding: 14px 16px; margin-bottom: 16px; box-shadow: var(--zk-shadow-1);
+}
+.filter-label { font-weight: 500; color: var(--zk-text-2); }
+.card-header { padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid #f0f2f5; }
+.card-header span { font-weight: 600; color: var(--zk-navy); }
+.card-header .el-icon { color: var(--zk-accent); }
+.pager { margin-top: 16px; }
+
+.env-item {
+  background: linear-gradient(180deg,#fff,#fbfdff); border: 1px solid var(--zk-line);
+  border-radius: 12px; padding: 14px 10px; box-shadow: var(--zk-shadow-1);
+  transition: transform .2s, box-shadow .2s;
+}
+.env-item:hover { transform: translateY(-2px); box-shadow: var(--zk-shadow-2); }
+.env-value { color: var(--zk-navy); font-size: 23px; font-variant-numeric: tabular-nums; }
+.refresh-bar { border-color: #cfe0f0; background: #f0f7fd; border-radius: 10px; }
+
 </style>

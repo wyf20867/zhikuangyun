@@ -5,15 +5,21 @@
       <div>
         <div class="page-head-label">RAG + Agent Workflow</div>
         <div class="page-head-title">智能体编排</div>
-        <div class="page-head-sub">控制问答流程节点与执行链：知识检索节点可开关，提示词与温度实时生效。</div>
+        <div class="page-head-sub">两种编排方式：表单配置控制在线问答链路；拖拽画布可自定义执行图并试运行。</div>
       </div>
       <div class="page-head-actions">
-        <el-button :icon="Grid" @click="scrollToArch">七大架构</el-button>
-        <el-button type="primary" :icon="Checked" :loading="saving" @click="save">保存编排</el-button>
+        <el-radio-group v-model="viewMode" size="small">
+          <el-radio-button value="canvas">画布编排</el-radio-button>
+          <el-radio-button value="form">表单配置</el-radio-button>
+        </el-radio-group>
+        <el-button :icon="Grid" @click="archVisible = true">七大架构</el-button>
+        <el-button v-if="viewMode === 'form'" type="primary" :icon="Checked" :loading="saving" @click="save">保存编排</el-button>
       </div>
     </div>
 
-    <div class="orch-grid">
+    <FlowDesigner v-if="viewMode === 'canvas'" />
+
+    <div v-else class="orch-grid">
       <!-- 左：执行流程图 -->
       <el-card shadow="never" class="flow-card">
         <template #header>
@@ -101,23 +107,16 @@
       </el-card>
     </div>
 
-    <!-- 七大智能体架构：选型对照（展示 + 讲解用，不参与执行） -->
-    <el-card shadow="never" class="arch-card" id="arch-section">
-      <template #header>
-        <div class="flow-head">
-          <span class="flow-title"><span class="arch-dot"></span> 七大智能体架构 · 选型对照</span>
-          <span class="muted">按复杂度递增 · 点击卡片查看本项目落地证据</span>
-        </div>
-      </template>
-
+    <!-- 七大智能体架构：选型对照（点击页头按钮弹窗显示，不参与执行） -->
+    <el-dialog v-model="archVisible" title="七大智能体架构 · 选型对照" width="1080px" class="arch-dialog" append-to-body>
       <div class="arch-summary">
         <div class="arch-stat stat-done"><b>3</b><span>已落地</span></div>
-        <div class="arch-stat stat-part"><b>2</b><span>部分借鉴</span></div>
-        <div class="arch-stat stat-none"><b>2</b><span>未采用</span></div>
+        <div class="arch-stat stat-part"><b>3</b><span>部分借鉴</span></div>
+        <div class="arch-stat stat-none"><b>1</b><span>未采用</span></div>
         <div class="arch-summary-text">
           本项目主链路采用 <strong>ReAct</strong>（模型自主选工具 + 多步回灌），扩展能力采用
           <strong>Orchestrator + Workers</strong> 与 <strong>Blackboard</strong>；
-          其余架构与评分项无关或会引入额外复杂度，因此只作对比、不做堆叠。
+          图工作流仅借鉴「拖拽建图 + 拓扑执行」，不堆叠循环、审批等重型语义。
         </div>
       </div>
 
@@ -154,12 +153,12 @@
       <div class="arch-note">
         <el-icon><InfoFilled /></el-icon>
         <span>
-          说明：本页是<strong>流程配置与架构选型说明</strong>，上方执行图为固定链路示意，不是可拖拽的图编排引擎；
+          说明：「画布编排」是可拖拽、可连线、可保存并<strong>真实执行</strong>的 DAG 编辑器；「表单配置」继续控制在线问答与智能体问答的全局参数。
           真正由模型自主决定调用顺序的是「智能体问答」页（ReAct），多角色协同在「多智能体协同研判」页。
-          验收标准第 279 行明确「堆叠模型数量或增加没有用途的功能不单独加分」，故 7 种架构只做对照，不全部实现。
+          本页图引擎只覆盖顺序与分支，不含循环/检查点/人工审批，故图工作流架构仍记为部分借鉴。
         </span>
       </div>
-    </el-card>
+    </el-dialog>
   </div>
 </template>
 
@@ -168,6 +167,9 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Search, MagicStick, Setting, InfoFilled, Checked, Grid } from '@element-plus/icons-vue'
 import { getAgentSettings, updateAgentSettings } from '@/api'
+import FlowDesigner from '@/components/FlowDesigner.vue'
+
+const viewMode = ref('canvas')
 
 // 七大经典智能体架构（按复杂度递增）。仅用于选型讲解与答辩对照，不参与执行。
 // state: done=本项目已落地 / part=部分借鉴 / none=未采用
@@ -237,10 +239,10 @@ const ARCHITECTURES = [
     flow: 'Start → 节点 A → 条件分支 → [B ∥ C] → 检查点 → End',
     desc: '用节点与边建模执行，支持条件分支、并行、循环、重试、检查点与人工审批门。',
     use: '需要回滚、审计、人工介入的企业级或强合规流程',
-    state: 'none', stateText: '未采用',
-    project: '本页只有单例配置表单 + 3 步静态流程图，没有可执行状态图引擎；停止条件由主循环代码裁决，不是图节点。',
-    evidence: 'views/Orchestration.vue（配置表单）、agent_agent.py（停止条件）',
-    why: '验收文档第 238 行写明「课程未约定时不要求拖拽编排或复杂运维平台」，引入状态机不产生对应评分收益。',
+    state: 'part', stateText: '部分借鉴 · 可视化编排',
+    project: '本页「画布编排」可拖拽 6 类节点、连线成 DAG，按拓扑序真实执行并回显逐步轨迹，支持 true/false 条件分支；但没有循环、检查点与人工审批门。',
+    evidence: 'components/FlowDesigner.vue、routers/agent_flow.py（validate_graph / run_flow）',
+    why: '满足可视化拖拽编排诉求且保持轻量：只实现顺序/分支与步骤回放，不引入完整状态机与运维平台。',
   },
 ]
 
@@ -254,10 +256,7 @@ const form = reactive({
 const saving = ref(false)
 const activeArch = ref('react')
 const activeDetail = computed(() => ARCHITECTURES.find((a) => a.key === activeArch.value) || null)
-
-function scrollToArch() {
-  document.getElementById('arch-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
+const archVisible = ref(false)
 
 onMounted(async () => {
   try {
@@ -348,7 +347,7 @@ async function save() {
 
 /* ===== 七大智能体架构 · 选型对照 ===== */
 .page-head-actions { display: flex; align-items: center; gap: 8px; }
-.arch-card { margin-top: 16px; }
+.arch-dialog :deep(.el-dialog__body) { max-height: 70vh; overflow-y: auto; padding-top: 8px; }
 .arch-dot { width: 8px; height: 8px; border-radius: 50%; background: #7c3aed; }
 .arch-summary {
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap;

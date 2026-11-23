@@ -4,6 +4,16 @@
       <!-- 左侧：对话区 -->
       <el-card shadow="never" class="chat-card">
         <div ref="msgBox" class="msg-box" @scroll.passive="onMsgScroll">
+          <!-- 首屏欢迎页：无会话时居中展示，点示例问题直接提问 -->
+          <div v-if="!messages.length" class="welcome">
+            <div class="welcome-mark"><el-icon :size="22"><MagicStick /></el-icon></div>
+            <div class="welcome-title">你好，我是智矿云智能助手</div>
+            <div class="welcome-sub">结合规范条文与实时数据作答，每条结论可追溯到原始依据</div>
+            <div class="example-label">试着这样问</div>
+            <div class="example-row">
+              <span v-for="q in hotQuestions.slice(0, 5)" :key="q" class="chip" @click="submit(q)">{{ q }}</span>
+            </div>
+          </div>
           <!-- 会话标题：当前会话第一句提问 -->
           <div v-if="sessionTitle" class="session-head">
             <div class="session-title">{{ sessionTitle }}</div>
@@ -1034,24 +1044,9 @@ function formatMs(ms) {
 }
 
 function pushWelcome() {
-  // RAG 与 Agent 已整合为一条链路：RAG 是智能体自主调用的工具之一
-  const text =
-    '您好，我是「智矿云」AI 智能体，您可以叫我小黄帽子。\n' +
-    '我会根据问题自主决定调用哪些工具、调用几轮——\n' +
-    '· 知识库检索（RAG）—— 查内置规范条文与上传资料，回答附真实条号出处\n' +
-    '· 业务数据查询 —— 查实时报警、监测指标、产量计划、井下人员\n' +
-    '· 安全态势综述 —— 汇总报警分级、距严重报警天数、关键指标与产量完成率\n' +
-    '· 天气查询 —— 判断户外作业条件\n\n' +
-    '像「当前瓦斯报警该按哪条规程处置」这类组合问题，我会先查业务数据、再检索规程条文，多步推理后综合作答。'
-  messages.value = [
-    {
-      role: 'assistant',
-      text,
-      citations: [],
-      confidence: null,
-      mode: mode.value,
-    },
-  ]
+  // 首屏改为居中欢迎页（模板里的 .welcome），不再往消息列表塞长欢迎语。
+  // 保持 messages 为空，欢迎页由 v-if="!messages.length" 显示。
+  messages.value = []
 }
 
 function deleteMessage(i) {
@@ -1846,7 +1841,7 @@ onMounted(() => {
 
 <style scoped>
 .agent-page {
-  padding: 16px;
+  padding: 0;
 }
 /* 快速回答 / 思考模式开关：放在输入区底栏左侧 */
 .source-select { width: 132px; flex: none; }
@@ -2265,6 +2260,29 @@ onMounted(() => {
   padding: 4px 4px 8px;
   scroll-behavior: auto;
 }
+/* 首屏欢迎页 */
+.welcome {
+  height: 100%; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 24px; text-align: center;
+}
+.welcome-mark {
+  width: 52px; height: 52px; border-radius: 16px;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(140deg, #4a83b0 0%, #2f6b9d 55%, #27587f 100%);
+  box-shadow: 0 12px 26px -14px rgba(47, 107, 157, .75), inset 0 1px 0 rgba(255, 255, 255, .25);
+  margin-bottom: 18px;
+}
+.welcome-title { font-size: 21px; font-weight: 650; color: #1f2430; margin-bottom: 9px; letter-spacing: .2px; }
+.welcome-sub { font-size: 13px; color: #6b7280; margin-bottom: 28px; max-width: 520px; line-height: 1.7; }
+.example-label { font-size: 11.5px; color: #9aa7b8; letter-spacing: 1.2px; margin-bottom: 12px; }
+.example-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; max-width: 700px; }
+.example-row .chip {
+  padding: 7px 14px; font-size: 12.5px; color: #334155;
+  background: #fff; border: 1px solid #d7e6f4; border-radius: 18px; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.example-row .chip:hover { background: #f0f7ff; border-color: #4f7cff; color: #285c88; }
 /* 上滑看历史时出现的「回到最新」浮标 */
 .back-bottom {
   position: absolute;

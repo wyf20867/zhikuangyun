@@ -489,7 +489,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.ma-page { padding: 16px; }
+.ma-page { padding: 0; }
 .page-title { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 500; margin-bottom: 12px; }
 .page-title .el-icon { color: #185fa5; }
 .ma-hint { margin-bottom: 14px; line-height: 1.7; }

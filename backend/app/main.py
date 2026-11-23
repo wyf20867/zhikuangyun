@@ -8,7 +8,7 @@ from app.database import Base, engine
 import app.models  # noqa: F401 —— 确保所有 ORM 表（含刷新日志表）在 create_all 前注册
 from app.routers import auth, safety, personnel, operations, production, devices, dashboard, system, agent
 from app.routers import agent_online, agent_vector, agent_doc, agent_eval, agent_agent, model_service, logs
-from app.routers import agent_multi, agent_session
+from app.routers import agent_multi, agent_session, agent_flow
 from app.routers import mcp
 from app.core.audit import AuditLogMiddleware
 
@@ -54,6 +54,23 @@ async def lifespan(app: FastAPI):
             with engine.begin() as conn:
                 conn.execute(
                     text("ALTER TABLE t_spec_document ADD COLUMN content_hash VARCHAR(64)")
+                )
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 兼容旧库：t_agent_flow 原为单例，新增 is_active 列以支持多方案切换
+    try:
+        from sqlalchemy import inspect, text
+
+        inspector = inspect(engine)
+        cols = [c["name"] for c in inspector.get_columns("t_agent_flow")]
+        if "is_active" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE t_agent_flow ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 0")
+                )
+                conn.execute(
+                    text("UPDATE t_agent_flow SET is_active=1 WHERE id=(SELECT MIN(id) FROM t_agent_flow)")
                 )
     except Exception:  # noqa: BLE001
         pass
@@ -170,6 +187,7 @@ app.include_router(agent_eval.router, prefix=API_PREFIX)
 app.include_router(agent_agent.router, prefix=API_PREFIX)
 app.include_router(agent_multi.router, prefix=API_PREFIX)
 app.include_router(agent_session.router, prefix=API_PREFIX)
+app.include_router(agent_flow.router, prefix=API_PREFIX)
 app.include_router(model_service.router, prefix=API_PREFIX)
 app.include_router(logs.router, prefix=API_PREFIX)
 app.include_router(mcp.router, prefix=API_PREFIX)

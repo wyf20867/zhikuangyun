@@ -17,7 +17,7 @@ const routes = [
         path: 'dashboard',
         name: 'Dashboard',
         component: () => import('@/views/Dashboard.vue'),
-        meta: { title: '运营看板', icon: 'Odometer' },
+        meta: { title: '首页', icon: 'Odometer' },
       },
       {
         path: 'safety',

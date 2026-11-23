@@ -365,7 +365,7 @@ onMounted(() => {
 
 <style scoped>
 .production-page {
-  padding: 16px;
+  padding: 0;
 }
 .page-title {
   display: flex;
@@ -411,4 +411,28 @@ onMounted(() => {
   justify-content: flex-end;
   margin-top: 16px;
 }
+
+
+/* === 甘谷风格视觉升级（统一注入） === */
+.page-title {
+  position: relative; padding-left: 12px; font-size: 21px; font-weight: 700;
+  color: var(--zk-navy); letter-spacing: .3px; margin-bottom: 18px;
+}
+.page-title::before {
+  content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 4px; height: 20px; border-radius: 2px; background: var(--zk-accent);
+}
+.page-title .el-icon { color: var(--zk-accent); }
+.filter-bar {
+  background: #fff; border: 1px solid var(--zk-line); border-radius: 12px;
+  padding: 14px 16px; margin-bottom: 16px; box-shadow: var(--zk-shadow-1);
+}
+.filter-label { font-weight: 500; color: var(--zk-text-2); }
+.card-header { padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid #f0f2f5; }
+.card-header span { font-weight: 600; color: var(--zk-navy); }
+.card-header .el-icon { color: var(--zk-accent); }
+.pager { margin-top: 16px; }
+
+.list-card .el-table, .trend-card .el-table { border-radius: 10px; }
+
 </style>

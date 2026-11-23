@@ -17,6 +17,7 @@ from app.models.multi_agent_run import MultiAgentRun, MultiAgentStep
 from app.models.model_service import ModelProvider, AgentSetting
 from app.models.operation_log import OperationLog
 from app.models.agent_session import AgentSession
+from app.models.agent_flow import AgentFlow
 
 __all__ = [
     "User", "Mine", "SafetyMetric", "SafetyRefreshLog", "PersonnelTrack",
@@ -28,4 +29,5 @@ __all__ = [
     "ModelProvider", "AgentSetting",
     "OperationLog",
     "AgentSession",
+    "AgentFlow",
 ]

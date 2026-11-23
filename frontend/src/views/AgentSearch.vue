@@ -1256,7 +1256,7 @@ watch(evalTab, (t) => {
 
 <style scoped>
 .agent-search-page {
-  padding: 20px;
+  padding: 0;
   max-width: 1280px;
   margin: 0 auto;
 }
