@@ -10,9 +10,11 @@ __pycache__
 frontend/dist
 
 # 数据与密钥
+# 知识库 db 需随镜像固化发布（云端无持久化卷，冷启动只能用镜像内数据），
+# 故仅排除备份库，放行 backend/data/zhikuangyun.db
 *.db
-data
-backend/data
+!backend/data/zhikuangyun.db
+backend/data/*.db.bak*
 .env
 
 # 测试/文档/杂项（不参与运行）

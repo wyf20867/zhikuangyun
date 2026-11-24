@@ -1,6 +1,6 @@
 {
   "version": "2.0",
-  "envId": "legitimate-taken-d7efd15ae539da",
+  "envId": "legitimate-takin-d7et01s1ad539da",
   "$schema": "https://framework-1258016615.tcloudbaseapp.com/schema/latest.json",
   "cloudrun": {
     "name": "zhikuangyun"

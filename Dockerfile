@@ -29,8 +29,11 @@ RUN apt-get update \
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 后端代码
+# 后端代码（含固化的知识库 db：backend/data/zhikuangyun.db）
 COPY backend/ ./
+# 向量模型缓存：查询时需把问题文本转为向量，离线环境无法现场下载，
+# 必须与 db 中已有的向量配套固化，否则检索降级、评估全不通过
+COPY .model_cache/fastembed /app/.model_cache/fastembed
 RUN mkdir -p /app/data /app/.model_cache/fastembed
 
 # 固定向量模型缓存目录（云端挂载此路径可避免重启重新下载）
