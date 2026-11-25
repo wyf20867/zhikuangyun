@@ -166,8 +166,8 @@ import {
   TREND_LEGEND_ITEM,
   TREND_AXIS_LINE,
   TREND_AXIS_LABEL,
-  TREND_SPLIT_LINE,
   trendSeries,
+  GRID_SPLIT_X, GRID_SPLIT_Y,
 } from '@/utils/chartPalette'
 
 use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent, AxisPointerComponent])
@@ -218,6 +218,7 @@ const trendOption = computed(() => ({
     data: trend.value.dates || [],
     axisLine: TREND_AXIS_LINE,
     axisLabel: TREND_AXIS_LABEL,
+    splitLine: GRID_SPLIT_X,
   },
   yAxis: {
     type: 'value',
@@ -225,7 +226,7 @@ const trendOption = computed(() => ({
     nameTextStyle: { color: '#9aa1ad', padding: [0, 0, 0, -28] },
     axisLine: TREND_AXIS_LINE,
     axisLabel: TREND_AXIS_LABEL,
-    splitLine: TREND_SPLIT_LINE,
+    splitLine: GRID_SPLIT_Y,
   },
   series: [
     trendSeries('plan', '计划产量', trend.value.plan || []),

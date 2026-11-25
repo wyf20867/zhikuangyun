@@ -38,12 +38,12 @@
 
       <!-- 已上传资料 -->
       <div v-if="source === 'files'" class="table-wrap">
-        <el-table :data="pagedFiles" size="default" height="100%" row-key="id"
+        <el-table :data="pagedFiles" size="default" height="100%" row-key="id" stripe
           empty-text="暂无已入库文档，点击右上角「导入文档」开始">
           <el-table-column label="文档" min-width="280">
             <template #default="{ row }">
               <div class="doc-cell">
-                <span class="doc-ico"><el-icon><Document /></el-icon></span>
+                <span class="doc-ico" :class="docFormatClass(row)"><el-icon><Document /></el-icon></span>
                 <div class="doc-meta">
                   <div class="doc-name" :title="row.name">{{ row.name }}</div>
                   <div class="muted doc-type">{{ (row.source_format || '').toLowerCase() }}</div>
@@ -90,7 +90,7 @@
 
       <!-- 内置规程：按规程名聚合，展开可见其下全部条文（只读） -->
       <div v-else class="table-wrap">
-        <el-table ref="builtinTableRef" :data="builtinDocs" size="default" height="100%" row-key="name"
+        <el-table ref="builtinTableRef" :data="builtinDocs" size="default" height="100%" row-key="name" stripe
           empty-text="暂无内置规程条文">
           <el-table-column type="expand" width="44">
             <template #default="{ row }">
@@ -108,7 +108,7 @@
           <el-table-column label="内置规程" min-width="280">
             <template #default="{ row }">
               <div class="doc-cell">
-                <span class="doc-ico"><el-icon><Reading /></el-icon></span>
+                <span class="doc-ico fmt-builtin"><el-icon><Reading /></el-icon></span>
                 <div class="doc-meta">
                   <div class="doc-name" :title="row.name">{{ row.name }}</div>
                   <div class="muted doc-type">内置条文库 · 系统基线</div>
@@ -280,6 +280,15 @@ function formatSize(bytes) {
 function formatChars(n) {
   if (n == null) return '—'
   return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : String(n)
+}
+
+// 按文件类型返回图标语义色 class，让不同格式在列表里一眼可辨
+function docFormatClass(row) {
+  const ext = String(row.source_format || row.name || '').toLowerCase()
+  if (ext.includes('pdf')) return 'fmt-pdf'
+  if (ext.includes('doc')) return 'fmt-doc'
+  if (ext.includes('txt') || ext.includes('md')) return 'fmt-txt'
+  return 'fmt-other'
 }
 
 function formatTime(value) {
@@ -500,16 +509,24 @@ onMounted(loadAll)
 
 .doc-cell { display: flex; align-items: center; gap: 10px; }
 .doc-ico {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   background: #e9f1f8;
   color: #27587f;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
+  font-size: 17px;
+  box-shadow: inset 0 0 0 1px rgba(47, 107, 157, .08);
 }
+/* 文件类型语义色：不同格式用不同色块，列表一眼可辨 */
+.doc-ico.fmt-pdf { background: #fdeeed; color: #c0392b; box-shadow: inset 0 0 0 1px rgba(192, 57, 43, .1); }
+.doc-ico.fmt-doc { background: #e9f1f8; color: #2f6b9d; box-shadow: inset 0 0 0 1px rgba(47, 107, 157, .12); }
+.doc-ico.fmt-txt { background: #eef7f1; color: #12805a; box-shadow: inset 0 0 0 1px rgba(18, 128, 90, .1); }
+.doc-ico.fmt-other { background: #f1f4f8; color: #64748b; }
+.doc-ico.fmt-builtin { background: #e8f6f3; color: #0f766e; box-shadow: inset 0 0 0 1px rgba(15, 118, 110, .12); }
 .doc-meta { min-width: 0; }
 .doc-name {
   font-size: 13.5px;

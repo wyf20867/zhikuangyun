@@ -1,35 +1,77 @@
-"""设备健康度引擎：每天 -7.2 个百分点，按 70/40 阈值自动流转状态。"""
+"""设备健康度引擎：每天随机下降 8.00~10.00 个百分点，停机一天后恢复 100% 重新循环。"""
 import random
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
 from app.models.device import Device
 
-# 健康度每天自然衰减（百分点）
-DAILY_HEALTH_DECAY = 7.2
+# 每天随机衰减区间（百分点），按 0.01 精度结算
+DECAY_MIN = Decimal("8.00")
+DECAY_MAX = Decimal("10.00")
+STOP_THRESHOLD = Decimal("40")
+HEALTHY_SCORE = Decimal("100")
+ZERO = Decimal("0")
+
+
+def _daily_decay(device_id: int | None, day: date) -> Decimal:
+    """按「设备 + 日期」做种子，保证同一天多次查询结果稳定、不同设备衰减不同。"""
+    rng = random.Random(f"device-health|{device_id}|{day.isoformat()}")
+    value = Decimal(str(rng.uniform(float(DECAY_MIN), float(DECAY_MAX))))
+    return value.quantize(Decimal("0.01"))
 
 
 def apply_health(device: Device, today: date | None = None) -> None:
-    """健康度引擎：自上次结算日起每天 -7.2%，并按阈值自动流转状态。
+    """逐日结算健康度，自上次结算日补跑到今天。
 
-    健康度 = max(0, 当前健康度 - 经过天数 × 7.2)
-    状态映射：>= 70% → 正常；<= 40% → 停机；其余 → 告警
+    规则：
+    1. 运行中的设备每天随机下降 8.00%~10.00 个百分点（同一天固定）；
+    2. 健康度 <= 40% 判定为「停机」；
+    3. 停机后等一天（健康度 0%），随后恢复到 100% 并继续每天下降；
+    4. 状态阈值：>= 70% 正常，<= 40% 停机，其余告警。
     健康度与状态均不接受人工设置，统一由本函数维护。
     """
     today = today or date.today()
-    base = device.health_date or (device.created_at.date() if device.created_at else today)
-    elapsed = max(0, (today - base).days)
-    score = Decimal(device.health_score or 100) - Decimal(elapsed * DAILY_HEALTH_DECAY)
-    device.health_score = max(Decimal("0"), score).quantize(Decimal("0.01"))
+    score = Decimal(device.health_score) if device.health_score is not None else HEALTHY_SCORE
+    running = device.status != 2
+
+    if device.health_date is None:
+        device.health_score = score.quantize(Decimal("0.01"))
+        device.health_date = today
+        if running:
+            device.status = 0 if score >= 70 else (2 if score <= STOP_THRESHOLD else 1)
+        return
+
+    base = device.health_date
+    elapsed = min(max(0, (today - base).days), 400)
+    if elapsed == 0:
+        return
+
+    if score <= STOP_THRESHOLD and running:
+        running = False
+
+    for offset in range(1, elapsed + 1):
+        day = base + timedelta(days=offset)
+        if running:
+            score = max(ZERO, score - _daily_decay(device.id, day))
+            if score <= STOP_THRESHOLD:
+                running = False
+        elif score > ZERO:
+            # 停机后的等待日：保持停机，健康度归零
+            score = ZERO
+        else:
+            # 等满一天，恢复满健康度并重新进入衰减循环
+            score = HEALTHY_SCORE
+            running = True
+
+    device.health_score = score.quantize(Decimal("0.01"))
+    device.status = (0 if score >= 70 else (2 if score <= STOP_THRESHOLD else 1)) if running else 2
     device.health_date = today
-    s = float(device.health_score)
-    device.status = 0 if s >= 70 else (2 if s <= 40 else 1)
 
 
 def advance_devices(rows: list[Device], db: Session) -> None:
-    """对查询结果执行健康度衰减（惰性结算），有变化才写库"""
+    """对查询结果执行健康度逐日结算（惰性补跑），有变化才写库"""
     changed = False
     for d in rows:
         before = (d.health_score, d.status)

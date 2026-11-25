@@ -111,7 +111,7 @@ def report_metrics(
     db: Session = Depends(get_db),
     _=Depends(_guard),
 ):
-    """设备状态数据上报：触发一次健康度结算并返回最新健康度与状态"""
+    """设备状态数据上报：触发一次健康度结算（随机衰减/停机恢复）并返回最新健康度与状态"""
     device = db.query(Device).filter(Device.id == body.device_id).first()
     if not device:
         raise HTTPException(status_code=404, detail="设备不存在")
@@ -174,7 +174,7 @@ def list_devices(
     total = q.count()
     # ID 为自增主键，固定按 ID 升序（1→N），新增设备 ID 递增排在最后
     rows = q.order_by(Device.id).offset((page - 1) * page_size).limit(page_size).all()
-    # 惰性结算：每天首次查询时健康度 -7.2%，状态随阈值自动流转
+    # 惰性结算：每天首次查询时按 8.00%~10.00% 随机衰减，停机一天后恢复 100%
     advance_devices(rows, db)
     items = [
         {

@@ -131,7 +131,8 @@ import {
 import { dashboardOverview } from '@/api'
 import mineHero from '@/assets/mine-hero.png'
 import {
-  TREND_TOOLTIP, TREND_LEGEND_ITEM, TREND_AXIS_LINE, TREND_AXIS_LABEL, TREND_SPLIT_LINE, trendSeries,
+  TREND_TOOLTIP, TREND_LEGEND_ITEM, TREND_AXIS_LINE, TREND_AXIS_LABEL, trendSeries,
+  barGradient, GRID_SPLIT_X, GRID_SPLIT_Y,
 } from '@/utils/chartPalette'
 
 use([CanvasRenderer, LineChart, BarChart, GridComponent, TooltipComponent, LegendComponent, TitleComponent, AxisPointerComponent])
@@ -171,8 +172,8 @@ const trendOption = computed(() => {
     tooltip: TREND_TOOLTIP,
     legend: { ...TREND_LEGEND_ITEM, data: ['计划产量', '实际产量'] },
     grid: { left: 50, right: 24, top: 40, bottom: 30 },
-    xAxis: { type: 'category', data: trend.dates || [], axisLine: TREND_AXIS_LINE, axisLabel: TREND_AXIS_LABEL },
-    yAxis: { type: 'value', name: '吨', nameTextStyle: { color: '#9aa1ad', padding: [0, 0, 0, -28] }, axisLine: TREND_AXIS_LINE, axisLabel: TREND_AXIS_LABEL, splitLine: TREND_SPLIT_LINE },
+    xAxis: { type: 'category', data: trend.dates || [], axisLine: TREND_AXIS_LINE, axisTick: { show: false }, axisLabel: { ...TREND_AXIS_LABEL, fontSize: 11 }, splitLine: GRID_SPLIT_X },
+    yAxis: { type: 'value', name: '吨', nameTextStyle: { color: '#9aa1ad', padding: [0, 0, 0, -28] }, axisLine: { show: false }, axisLabel: { ...TREND_AXIS_LABEL, fontSize: 11 }, splitLine: GRID_SPLIT_Y },
     series: [trendSeries('plan', '计划产量', trend.plan || []), trendSeries('actual', '实际产量', trend.actual || [])],
   }
 })
@@ -180,17 +181,19 @@ const trendOption = computed(() => {
 const alertOption = computed(() => {
   const stats = alertStats.value
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { textStyle: { color: '#4b5563' }, selectedMode: false },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    legend: { textStyle: { color: '#4b5563' }, selectedMode: false, top: 2 },
     grid: { left: 44, right: 20, top: 40, bottom: 30 },
-    xAxis: { type: 'category', data: ['提示', '一般', '严重'], axisLine: { lineStyle: { color: '#d3d7de' } }, axisLabel: { color: '#6b7280' } },
-    yAxis: { type: 'value', axisLine: { show: false }, axisLabel: { color: '#6b7280' }, splitLine: { lineStyle: { color: '#eef2f7' } } },
+    xAxis: { type: 'category', data: ['提示', '一般', '严重'], axisLine: { lineStyle: { color: '#d3d7de' } }, axisTick: { show: false }, axisLabel: { color: '#6b7280', fontSize: 11 }, splitLine: GRID_SPLIT_X },
+    yAxis: { type: 'value', axisLine: { show: false }, axisLabel: { color: '#6b7280', fontSize: 11 }, splitLine: GRID_SPLIT_Y },
     series: [{
-      name: '报警数', type: 'bar', barWidth: '42%',
+      name: '报警数', type: 'bar', barWidth: '46%',
+      // 柱顶数值标签：一眼读出数量，不依赖 Y 轴估算
+      label: { show: true, position: 'top', color: '#4b5563', fontSize: 12, fontWeight: 600 },
       data: [
-        { value: stats.info || 0, itemStyle: { color: '#7ba7cc', borderRadius: [5, 5, 0, 0] } },
-        { value: stats.warning || 0, itemStyle: { color: '#d99b2b', borderRadius: [5, 5, 0, 0] } },
-        { value: stats.danger || 0, itemStyle: { color: '#d9603f', borderRadius: [5, 5, 0, 0] } },
+        { value: stats.info || 0, itemStyle: { color: barGradient('#a9c8e2', '#5b8fbd'), borderRadius: [6, 6, 0, 0] } },
+        { value: stats.warning || 0, itemStyle: { color: barGradient('#f0c677', '#d18f1c'), borderRadius: [6, 6, 0, 0] } },
+        { value: stats.danger || 0, itemStyle: { color: barGradient('#ef9a80', '#cf4f2f'), borderRadius: [6, 6, 0, 0] } },
       ],
     }],
   }

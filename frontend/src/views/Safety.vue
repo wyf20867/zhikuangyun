@@ -319,6 +319,7 @@ import {
   safetyRefreshStatus, safetyRefreshNow,
 } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { GRID_SPLIT_X, GRID_SPLIT_Y } from '@/utils/chartPalette'
 
 const auth = useAuthStore()
 
@@ -397,24 +398,38 @@ function levelTag(lv) {
 const envChartOption = computed(() => {
   const series = overview.value.env_history || {}
   const times = series.times || []
-  const buildSeries = (key, name, color) => ({
+  // 每条曲线带数据点、白描边与浅渐变面积；rgba 由主色推导，保证连线与面积同色系
+  const buildSeries = (key, name, color, rgb) => ({
     name,
     type: 'line',
     smooth: true,
+    symbol: 'circle',
+    symbolSize: 7,
+    showSymbol: true,
     data: series[key] || [],
-    itemStyle: { color },
+    lineStyle: { color, width: 2.5 },
+    itemStyle: { color, borderColor: '#fff', borderWidth: 2 },
+    areaStyle: {
+      color: {
+        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [
+          { offset: 0, color: `rgba(${rgb},.20)` },
+          { offset: 1, color: `rgba(${rgb},.01)` },
+        ],
+      },
+    },
   })
   return {
-    tooltip: { trigger: 'axis' },
-    legend: { top: 0, data: ['瓦斯', '一氧化碳', '粉尘', '温度'] },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'line', lineStyle: { color: '#b9c2d0', type: 'dashed' } } },
+    legend: { top: 0, data: ['瓦斯', '一氧化碳', '粉尘', '温度'], textStyle: { color: '#4b5563' } },
     grid: { left: 50, right: 30, top: 40, bottom: 30 },
-    xAxis: { type: 'category', data: times },
-    yAxis: { type: 'value' },
+    xAxis: { type: 'category', boundaryGap: false, data: times, axisLine: { lineStyle: { color: '#d3d7de' } }, axisTick: { show: false }, axisLabel: { color: '#6b7280', fontSize: 11 }, splitLine: GRID_SPLIT_X },
+    yAxis: { type: 'value', axisLine: { show: false }, axisLabel: { color: '#6b7280', fontSize: 11 }, splitLine: GRID_SPLIT_Y },
     series: [
-      buildSeries('gas', '瓦斯', '#6b7280'),
-      buildSeries('co', '一氧化碳', '#f56c6c'),
-      buildSeries('dust', '粉尘', '#e6a23c'),
-      buildSeries('temp', '温度', '#9aa1ad'),
+      buildSeries('gas', '瓦斯', '#6b7280', '107,114,128'),
+      buildSeries('co', '一氧化碳', '#e15b5b', '225,91,91'),
+      buildSeries('dust', '粉尘', '#e6a23c', '230,162,60'),
+      buildSeries('temp', '温度', '#7fa8c9', '127,168,201'),
     ],
   }
 })
