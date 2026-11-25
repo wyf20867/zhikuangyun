@@ -359,6 +359,11 @@ const toolCity = computed({
 function nodeMeta(type) {
   return NODE_TYPES.find((t) => t.type === type) || { label: type, icon: Setting, color: '#64748b', bg: '#f1f5f9' }
 }
+function edgeNodeLabel(id) {
+  const n = nodes.value.find((x) => x.id === id)
+  if (!n) return id || '?'
+  return n.config?.label || nodeMeta(n.type).label
+}
 function nodeSummary(n) {
   const c = n.config || {}
   if (n.type === 'rag') return `Top-${c.top_k || 3} 条文召回`

@@ -32,11 +32,17 @@ def overview(
     today = date.today()
     seven_days_ago = today - timedelta(days=6)
 
-    # 安全天数：最近一次严重报警距今天数
-    last_alert = db.query(Alert).filter(Alert.level == 3)
+    # 安全天数：最近一次「真实」严重报警距今天数。
+    # 自动刷新服务每天生成的模拟超限报警带 [自动监测] 前缀，属于演示数据，
+    # 若计入会把连续安全生产天数清零（今天生成 → 天数=0）。这里排除掉，
+    # 只按种子/人工上报的真实事故计算，避免大屏出现「0 天」。
+    real_alert = db.query(Alert).filter(Alert.level == 3)
+    real_alert = real_alert.filter(
+        (Alert.content.is_(None)) | (~Alert.content.like('[自动监测]%'))
+    )
     if em is not None:
-        last_alert = last_alert.filter(Alert.mine_id == em)
-    last_alert = last_alert.order_by(Alert.alert_time.desc()).first()
+        real_alert = real_alert.filter(Alert.mine_id == em)
+    last_alert = real_alert.order_by(Alert.alert_time.desc()).first()
     if last_alert and last_alert.alert_time:
         safety_days = (datetime.utcnow().date() - last_alert.alert_time.date()).days
     else:
