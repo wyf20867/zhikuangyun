@@ -33,7 +33,7 @@
 | 9 | 检索与评估 | `/agent-eval` | AgentSearch.vue | 独立检索（可调 K / 模式 / 权重）+ 固定题集跑分、规则矩阵、对比视图 | admin |
 | 10 | 系统管理 | `/system` | System.vue | 矿山、用户、角色的增删改查 | admin |
 
-其余页面：文档列表 `/agent-docs`、模型服务 `/models`、智能体编排 `/orchestration`、MCP 协议服务 `/mcp`（仅 admin 可见后三者）。智能体编排页除流程配置外，新增「七大智能体架构 · 选型对照」展示区：Single Agent、ReAct、Plan & Execute、Orchestrator + Workers、Router + Skills、Blackboard、Graph / Workflow，逐一标注本项目「已落地 / 部分借鉴 / 未采用」与代码证据，用于架构选型讲解（该页是配置与说明，不是可执行图编排引擎）。操作日志已并入「系统管理」页的第三个 Tab（排在「矿山管理」之后），侧边栏不再单列入入口，`/logs` 仍可直接访问。
+其余页面：文档列表 `/agent-docs`、模型服务 `/models`、智能体编排 `/orchestration`、MCP 协议服务 `/mcp`（仅 admin 可见后三者）。智能体编排页提供两种方式：**表单配置**控制在线问答的检索条数、温度与提示词等全局参数；**画布编排**（`FlowDesigner.vue`）是可拖拽、可连线的 DAG 编辑器，内置「接收问题 / 知识检索 / 工具调用 / 条件分支 / 大模型回答 / 输出答案」6 类节点，支持多方案保存与启用、结构校验、按拓扑序**真实执行**并逐步回放轨迹（含 true/false 分支）；试运行独立展示，不改变 `/agent/ask-agent` 默认链路。该页另有「七大智能体架构 · 选型对照」展示区：Single Agent、ReAct、Plan & Execute、Orchestrator + Workers、Router + Skills、Blackboard、Graph / Workflow，逐一标注本项目「已落地 / 部分借鉴 / 未采用」与代码证据，用于架构选型讲解。操作日志已并入「系统管理」页的第三个 Tab（排在「矿山管理」之后），侧边栏不再单列入入口，`/logs` 仍可直接访问。
 
 > 智能体运行记录不设独立页面：每次问答的完整轨迹仍写入 `t_agent_run`，可通过 `GET /api/v1/agent/agent-runs` 按用户隔离查询；问答操作在「操作日志」中可查。
 
@@ -50,7 +50,8 @@
 
   新建/编辑均校验（编辑用变更后的最终类型+编号），不符返回 400；编号留空时按「同类型最大流水 +1」自动生成。
 - **超限自动生成报警**：上报瓦斯 > 1.0、一氧化碳 > 24.0、粉尘 > 4.0 时自动落一条 3 级报警。
-- **惰性结算**（除安全监测每日刷新外不依赖定时任务，查询时按距上次结算的天数一次性补齐）：产量计划每日 +10%、设备健康度每日 -7.2%、作业任务创建满 2 天自动置为「已完成」并回填结束时间。
+- **惰性结算**（除安全监测每日刷新外不依赖定时任务，查询时按距上次结算的天数一次性补齐）：产量计划每日 +10%、设备健康度按「设备 id + 日期」为随机种子每日下降 **8.00%~10.00 个百分点**（同日多次查询稳定）、作业任务创建满 2 天自动置为「已完成」并回填结束时间。
+- **设备健康度循环**（`app/services/devices.py` 的 `apply_health()`）：健康度 ≤ 40% 判「停机」；停机后次日健康度置 0 作为等待日，再次日恢复 100% 并继续逐日衰减；状态阈值 ≥70% 正常、≤40% 停机、其余告警。健康度与状态不接受人工设置，统一由结算函数维护。
 - **取消的任务不参与自动结算**。
 
 ### 安全监测数据：每日自动刷新与容量上限
@@ -86,16 +87,16 @@
 zhikuangyun/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                入口：建表、旧库兼容补丁、CORS、注册 19 个路由（前缀 /api/v1）
+│   │   ├── main.py                入口：建表、旧库兼容补丁、CORS、注册 20 个路由（前缀 /api/v1）
 │   │   ├── config.py              配置：读取 .env，支持环境变量覆盖
 │   │   ├── database.py            引擎与会话
-│   │   ├── models/                25 个 ORM 模型：业务实体 + RAG / 评估 / Agent / 多智能体 / 会话 / 安全刷新日志
+│   │   ├── models/                19 个模块 / 26 个 ORM 类：业务实体 + RAG / 评估 / Agent / 多智能体 / 会话 / 安全刷新日志 / 可视化编排
 │   │   ├── schemas/               Pydantic 请求与响应模型
-│   │   ├── routers/               19 个路由模块：auth/safety/personnel/operations/
+│   │   ├── routers/               20 个路由模块：auth/safety/personnel/operations/
 │   │   │                          production/devices/dashboard/system/logs/
 │   │   │                          agent/agent_online/agent_vector/agent_doc/
 │   │   │                          agent_eval/agent_agent/agent_multi/agent_session/
-│   │   │                          model_service/mcp
+│   │   │                          agent_flow/model_service/mcp
 │   │   ├── services/              业务逻辑层：production/devices/operation/renumber/safety_refresh
 │   │   └── core/                  security/deps/embedding/vector_store/chunker/
 │   │                             tools/apispace/observ/search_cache/audit/zones
@@ -211,12 +212,13 @@ compose 含后端 `healthcheck`，前端等待 `service_healthy` 后才启动；
 
 ### 5.8 云托管（腾讯云 CloudBase CloudRun，可选）
 
-仓库内 `cloudbaserc.json` 与 `nginx.cloudbase.conf` 用于把同一镜像部署到云托管：在 CloudBase 控制台创建 CloudRun 服务，构建上下文指向仓库根目录（`Dockerfile` 即镜像定义），公开端口 80，环境变量按 `backend/.env.example` 注入。
+仓库内 `cloudbaserc.json` 与 `nginx.cloudbase.conf` 对应 CloudBase 云托管环境 `legitimate-takin-d7et01s1ad539da` 的服务 `zhikuangyun`；构建上下文为仓库根目录（`Dockerfile` 即镜像定义），公开端口 80，环境变量按 `backend/.env.example` 注入。
 
 - 镜像为前后端合一：Stage 1 用 Node 构建前端，Stage 2 用 Python 承载 uvicorn，容器内 nginx 托管静态资源并把 `/api/` 反代到 `127.0.0.1:8000`；
-- `start.sh` 先跑 `init_db`（幂等）再拉起 uvicorn 与 nginx，容器主进程为 nginx；
-- nginx 已关闭代理缓冲，SSE 流式问答在云端同样逐块下发；
-- 容器内固定 `DATABASE_URL=sqlite:////app/data/zhikuangyun.db` 与 `EMBED_CACHE_DIR=/app/.model_cache/fastembed`，云端挂载这两个路径即可重启后保留数据、免重复下载模型。
+- `start.sh` 先跑 `init_db`（幂等）再拉起 uvicorn 与 nginx，容器主进程为 nginx；nginx 已关闭代理缓冲，SSE 流式问答在云端同样逐块下发；
+- 容器内固定 `DATABASE_URL=sqlite:////app/data/zhikuangyun.db` 与 `EMBED_CACHE_DIR=/app/.model_cache/fastembed`。**云托管无持久化卷、冷启动只读镜像内数据**：`Dockerfile` 用 `COPY backend/` 把知识库库文件 `backend/data/zhikuangyun.db` 和 `COPY .model_cache/fastembed` 把 bge 模型一并固化进镜像（`.dockerignore` 已对前者放行），查询时文本转向量与库中向量必须配套，因此**每次同步必须把本地 db 原样打进镜像，不增删改任何内容**；
+- 部署方式为本地源码打包：`tcb cloudrun deploy -e legitimate-takin-d7et01s1ad539da -s zhikuangyun --source . --port 80 --min-num 0 --max-num 5 --force`。Gitee 仓库不含 db 与模型缓存，其 Webhook 自动构建会因 `COPY .model_cache/fastembed` 失败，**不要依赖源码仓库自动部署**；
+- 当前运行规格 0.5 核 / 1 G；伸缩为自定义定时模式：每天 08:00–18:00 保持 1 个实例，其余时段最小实例数 0（无流量约 30 分钟后缩容，冷启动较慢）。规格与定时规则通过云 API `tcbr.SubmitServerConfigChangeDiff` 设置；若重新执行上述 `deploy`（带 `--min-num 0`）覆盖了规则，需用 `DescribeCloudRunServerDetail` 复查并重新应用。
 
 ---
 
@@ -366,6 +368,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | `/agent` 检索与资料 | `POST /search`（独立检索）、`GET /vector-status`、`POST /reindex`、`/documents` CRUD 与分块、`/articles` CRUD |
 | `/agent` 评估与记录 | `/eval/*`（用例、运行、对比、人工评价）、`GET /agent/agent-runs`（按用户隔离） |
 | `/agent` 会话历史 | `GET /agent/sessions`（列表）、`GET /agent/sessions/{sid}`、`PUT /agent/sessions/{sid}`（upsert）、`DELETE /agent/sessions/{sid}`（按用户隔离，服务端持久化） |
+| `/agent` 画布编排 | `GET /flow`、`GET /flow/list`、`PUT /flow`、`POST /flow/activate`、`DELETE /flow/{flow_id}`（保存/切换/删除均仅 admin）、`POST /flow/validate`、`POST /flow/run`（拓扑执行与逐步轨迹回放） |
 | `/model-service` | 服务商 CRUD、连接测试、编排配置 |
 | `/mcp` | `POST /mcp`（Streamable HTTP JSON-RPC）、`GET /status`、`/meta`、`/tools`、`/resources`、`/prompts`、`POST /invoke`、`/resources/read`、`/prompts/get`、`GET /trace` |
 
@@ -392,6 +395,7 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 | 执行边界与失败判定 | `MAX_TOOL_ROUNDS` / `AGENT_TOTAL_TIMEOUT` / `MAX_CONSECUTIVE_FAILURES` / `ToolResult` |
 | 运行记录 | `models/agent_run.py`、`GET /agent/agent-runs`、`core/observ.py` |
 | 多智能体协同 | `routers/agent_multi.py`、`models/multi_agent_run.py`（主记录 + 子步骤） |
+| 画布编排（DAG 编辑与执行） | `routers/agent_flow.py`（`validate_graph` / `run_flow` / 方案 CRUD）、`models/agent_flow.py`、`frontend/src/components/FlowDesigner.vue` |
 | MCP 协议服务 | `backend/app/mcp/`、`routers/mcp.py`、`scripts/mcp_stdio_server.py` |
 
 > 设计文档见 [`docs/design.md`](docs/design.md)；智能体流程与节点说明见 [`docs/智能体流程图.md`](docs/智能体流程图.md)。
@@ -407,9 +411,10 @@ python scripts/eval_rag.py               # 跑固定问题集并生成评估报�
 5. **在线与离线检索口径不一致**：`ask-online` 用 `search_all` 纯语义召回且无低分阈值过滤，与离线 `run_search` 的混合检索不同；资料外问题依赖提示词软约束。
 6. **自动化测试**：`backend/tests` 共 50 个 pytest 用例（基础 4 + Agent 14 + MCP 12 + 多智能体 7 + 安全刷新 13）；业务 CRUD、分页非法参数、状态机仍缺自动化覆盖，靠现场演示验证。
 7. **在线问答与 Agent 需自备密钥**：`DASHSCOPE_API_KEY` 缺失时 Agent 降级为本地 RAG（不产生工具调用）；APISpace 两接口需分别订阅 `APISPACE_TOKEN`。
-8. **惰性结算**：状态推进发生在查询时，长期不访问的任务不会自动完成；作业任务状态枚举无「失败」，不绑定真实设备执行结果。
+8. **惰性结算**：状态推进发生在查询时，长期不访问的任务不会自动完成；作业任务状态枚举无「失败」，不绑定真实设备执行结果。设备健康度每次查询按日期补跑，随机衰减由「设备 id + 日期」确定，同日稳定。
 9. **幂等与重试**：资料上传有 SHA-256 查重（409）与事务保护；业务写接口尚无全局幂等键与自动重试。
-10. **部署**：`docker-compose.yml` 含 healthcheck 与命名卷，凭据全部由 `backend/.env` 提供；首次容器启动需联网下载约 90 MB 向量模型。`start.bat` 的 HTTP 健康检查依赖系统 `curl`，缺失时回退端口检查。
+10. **部署**：本地 `docker-compose.yml` 含 healthcheck 与命名卷，凭据全部由 `backend/.env` 提供，首次容器启动需联网下载约 90 MB 向量模型；云托管则无持久化卷，db 与模型缓存已固化进镜像（见 5.8），不再现场下载。`start.bat` 的 HTTP 健康检查依赖系统 `curl`，缺失时回退端口检查。
+11. **画布编排边界**：支持顺序、true/false 条件分支与逐步回放，不支持循环、检查点与人工审批；`/flow/run` 是独立试运行入口，启用方案不会改写 `/agent/ask-agent` 默认 ReAct 链路；试运行需先在「模型服务管理」配置默认服务商密钥。
 
 ---
 
