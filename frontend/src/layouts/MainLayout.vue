@@ -1,6 +1,6 @@
 <template>
   <div class="app-shell" :class="{ 'is-collapsed': sidebarCollapsed }">
-    <!-- 左侧：浅色分组导航栏（布局照抄甘谷云路） -->
+    <!-- 左侧：浅色分组导航栏 -->
     <aside class="app-sidebar">
       <div class="brand" @click="router.push('/dashboard')">
         <span class="brand-logo"><el-icon :size="20"><Coin /></el-icon></span>

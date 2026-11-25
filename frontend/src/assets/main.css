@@ -238,8 +238,8 @@ html, body, #app {
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 
 /* ============================================================
-   甘谷云路设计系统移植：亮蓝强调 + 深蓝标题 + 白底 KPI + Hero
-   （保留深矿蓝品牌主色，两者融合）
+   设计系统：亮蓝强调 + 深蓝标题 + 白底 KPI + Hero
+   （保留深矿蓝品牌主色）
    ============================================================ */
 :root {
   --zk-accent: #1677ff;
@@ -387,7 +387,7 @@ html, body, #app {
   --el-table-border-color: var(--line);
   --el-table-row-hover-bg-color: #eaf3fb;
 }
-/* 斑马纹：偶数行极浅蓝底，让相邻数据行一眼可区分（甘谷云路同款意图） */
+/* 斑马纹：偶数行极浅蓝底，让相邻数据行一眼可区分 */
 .el-table .el-table__body tr.el-table__row--striped td.el-table__cell {
   background: #f8fbfe;
 }

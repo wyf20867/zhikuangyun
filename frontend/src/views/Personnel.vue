@@ -774,7 +774,7 @@ onMounted(() => {
 }
 
 
-/* === 甘谷风格视觉升级（统一注入） === */
+/* === 视觉升级统一样式（统一注入） === */
 .page-title {
   position: relative; padding-left: 12px; font-size: 21px; font-weight: 700;
   color: var(--zk-navy); letter-spacing: .3px; margin-bottom: 18px;
