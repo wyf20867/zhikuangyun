@@ -2,7 +2,7 @@ import seed from './seed.json'
 
 export const API_PREFIX = '/api/v1'
 export const STATE_KEY = 'zk_demo_state_v1'
-export const STATE_VERSION = 2
+export const STATE_VERSION = 3
 
 const clone = (v) => JSON.parse(JSON.stringify(v))
 const pad = (n) => String(n).padStart(2, '0')
@@ -74,33 +74,41 @@ export function nowIso() {
 export const DEMO_TODAY = fmtDateTime().slice(0, 10)
 export const DEMO_MONTH = DEMO_TODAY.slice(0, 7)
 
-// 生成近 60 天、每天三班次的产量计划，供生产调度页与大屏演示
+// 生成近 60 天、每天一班的产量计划（一天只允许一班，三班不能同时存在）
 function demoPlans() {
   const shifts = ['morning', 'evening', 'night']
-  const base = [2450, 2350, 2200]
   const rows = []
-  let id = 1
   for (let i = 0; i < 60; i++) {
     const date = addDays(DEMO_TODAY, -i)
     const seedNum = Number(date.replace(/-/g, ''))
-    for (let s = 0; s < 3; s++) {
-      const plan = base[s] + ((seedNum * (s + 3)) % 700) - 350
-      const rate = 0.88 + (((seedNum + s * 7) % 19) / 100)
-      const actual = Math.round(plan * rate * 10) / 10
-      rows.push({
-        id: id++,
-        mine_id: 1,
-        plan_date: date,
-        plan_output: plan,
-        actual_output: actual,
-        shift: shifts[s],
-        status: actual >= plan ? 2 : 1,
-        created_at: `${date} 08:00:00`,
-        last_settle_date: date,
-      })
-    }
+    const plan = 2450 + ((seedNum * 3) % 700) - 350
+    const rate = 0.88 + ((seedNum % 19) / 100)
+    const actual = Math.round(plan * rate * 10) / 10
+    rows.push({
+      id: i + 1,
+      mine_id: 1,
+      plan_date: date,
+      plan_output: plan,
+      actual_output: actual,
+      shift: shifts[i % shifts.length],
+      status: actual >= plan ? 2 : 1,
+      created_at: `${date} 08:00:00`,
+      last_settle_date: date,
+    })
   }
   return rows
+}
+
+// 产量计划重排：按日期倒序（同日按原 ID 升序）重新编号 1→N，最新一条 ID=1
+export function renumberPlans(list) {
+  const sorted = [...list].sort((a, b) => {
+    const byDate = String(b.plan_date || '').localeCompare(String(a.plan_date || ''))
+    return byDate !== 0 ? byDate : num(a.id) - num(b.id)
+  })
+  sorted.forEach((row, i) => { row.id = i + 1 })
+  list.length = 0
+  list.push(...sorted)
+  return list
 }
 
 export const ALERT_LEVELS = { 1: '提示', 2: '一般', 3: '严重' }

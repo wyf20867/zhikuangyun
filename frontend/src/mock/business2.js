@@ -1,6 +1,6 @@
 import {
   state, persist, ok, fail, paginate, num, str, dateOnly, fmtDateTime, nowIso,
-  DEMO_TODAY, prepend, nextSeq, currentUser, safeJson,
+  DEMO_TODAY, prepend, renumberPlans, nextSeq, currentUser, safeJson,
   DEVICE_TYPES, TASK_TYPES, TASK_ROUTES, TASK_SHIFTS, statusOfScore,
 } from './core'
 import { route } from './router'
@@ -256,9 +256,14 @@ export const business2Routes = [
   route('POST', '/production/plans', (ctx) => {
     const b = ctx.body || {}
     if (!b.plan_date) return fail(400, '计划日期不能为空')
+    const mineId = num(b.mine_id, 1)
+    const duplicated = (state.t_production_plan || []).some(
+      (p) => num(p.mine_id, 1) === mineId && str(p.plan_date) === str(b.plan_date)
+    )
+    if (duplicated) return fail(400, `${b.plan_date} 已有产量计划，一天只能有一班`)
     const row = {
       id: 0,
-      mine_id: num(b.mine_id, 1),
+      mine_id: mineId,
       plan_date: b.plan_date,
       plan_output: num(b.plan_output),
       actual_output: 0,
@@ -267,7 +272,9 @@ export const business2Routes = [
       created_at: nowIso(),
       last_settle_date: null,
     }
-    prepend(state.t_production_plan, row)
+    const list = state.t_production_plan || []
+    list.push(row)
+    renumberPlans(list)
     persist()
     return ok({ id: row.id, plan_date: row.plan_date }, '产量计划已创建')
   }),
@@ -275,10 +282,18 @@ export const business2Routes = [
   route('PUT', '/production/plans/:id', (ctx) => {
     const p = (state.t_production_plan || []).find((x) => num(x.id) === num(ctx.params.id))
     if (!p) return fail(404, '产量计划不存在')
+    const mineId = ctx.body?.mine_id !== undefined ? num(ctx.body.mine_id, 1) : num(p.mine_id, 1)
+    const planDate = ctx.body?.plan_date !== undefined ? str(ctx.body.plan_date) : str(p.plan_date)
+    if (!planDate) return fail(400, '计划日期不能为空')
+    const duplicated = (state.t_production_plan || []).some(
+      (x) => num(x.id) !== num(p.id) && num(x.mine_id, 1) === mineId && str(x.plan_date) === planDate
+    )
+    if (duplicated) return fail(400, `${planDate} 已有产量计划，一天只能有一班`)
     for (const k of ['mine_id', 'plan_date', 'plan_output', 'shift']) {
       if (ctx.body?.[k] !== undefined) p[k] = ctx.body[k]
     }
     p.status = num(p.actual_output) >= num(p.plan_output) && num(p.plan_output) > 0 ? 2 : num(p.actual_output) > 0 ? 1 : 0
+    renumberPlans(state.t_production_plan)
     persist()
     return ok({ id: p.id, plan_date: p.plan_date })
   }),
@@ -287,6 +302,7 @@ export const business2Routes = [
     const idx = (state.t_production_plan || []).findIndex((x) => num(x.id) === num(ctx.params.id))
     if (idx < 0) return fail(404, '产量计划不存在')
     const [removed] = state.t_production_plan.splice(idx, 1)
+    renumberPlans(state.t_production_plan)
     persist()
     return ok({ message: `已删除 ${removed.plan_date} 的产量计划` })
   }),

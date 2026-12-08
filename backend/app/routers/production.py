@@ -23,15 +23,31 @@ router = APIRouter(prefix="/production", tags=["生产调度"])
 _guard = require_roles("admin", "dispatcher")
 
 
+def _ensure_one_shift_per_day(
+    db: Session, mine_id: int, plan_date: date, exclude_id: int | None = None
+) -> None:
+    """同一矿山同一天只允许一条产量计划，早/中/夜班不能同时存在"""
+    q = db.query(ProductionPlan).filter(
+        ProductionPlan.mine_id == mine_id,
+        ProductionPlan.plan_date == plan_date,
+    )
+    if exclude_id is not None:
+        q = q.filter(ProductionPlan.id != exclude_id)
+    if q.first():
+        raise HTTPException(status_code=400, detail=f"{plan_date} 已有产量计划，一天只能有一班")
+
+
 @router.post("/plans")
 def create_plan(
     body: ProductionPlanCreate,
     db: Session = Depends(get_db),
     user: User = Depends(_guard),
 ):
-    """创建产量计划（非 admin 强制归属到自身所属矿山）"""
+    """创建产量计划（非 admin 强制归属到自身所属矿山；一天只允许一班）"""
+    mine_id = effective_mine(user, body.mine_id)
+    _ensure_one_shift_per_day(db, mine_id, body.plan_date)
     plan = ProductionPlan(
-        mine_id=effective_mine(user, body.mine_id),
+        mine_id=mine_id,
         plan_date=body.plan_date,
         plan_output=body.plan_output,
         shift=body.shift,
@@ -64,12 +80,26 @@ def update_plan(
     plan = db.query(ProductionPlan).filter(ProductionPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="计划不存在")
+    mine_id = body.mine_id if body.mine_id is not None else plan.mine_id
+    plan_date = body.plan_date if body.plan_date is not None else plan.plan_date
+    _ensure_one_shift_per_day(db, mine_id, plan_date, exclude_id=plan_id)
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(plan, k, v)
     apply_progress(plan)
     db.commit()
-    db.refresh(plan)
-    return ok({"id": plan.id, "plan_date": str(plan.plan_date)})
+    # 日期可能变化，重排后仍保持 ID=1 为最新
+    renumber_by_time(db, ProductionPlan, "plan_date")
+    current = (
+        db.query(ProductionPlan)
+        .filter(
+            ProductionPlan.mine_id == mine_id,
+            ProductionPlan.plan_date == plan_date,
+            ProductionPlan.shift == plan.shift,
+        )
+        .order_by(ProductionPlan.id)
+        .first()
+    )
+    return ok({"id": current.id if current else plan_id, "plan_date": str(plan_date)})
 
 
 @router.delete("/plans/{plan_id}")
@@ -110,7 +140,7 @@ def outputs(
     if end_date:
         q = q.filter(ProductionPlan.plan_date <= end_date)
     total = q.count()
-    # ID 为自增主键，固定按 ID 升序（1→N），新增记录 ID 递增排在最后
+    # ID 按计划日期倒序重排为 1→N，固定按 ID 升序展示即「最新日期在前」
     rows = q.order_by(ProductionPlan.id).offset((page - 1) * page_size).limit(page_size).all()
     # 惰性推进：每天首次查询时按「每天 +10%」刷新实际产量与状态
     advance_plans(rows, db)
